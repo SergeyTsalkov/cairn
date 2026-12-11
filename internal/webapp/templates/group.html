@@ -1,0 +1,50 @@
+{{define "actions"}}
+{{with .EditURL}}<a class="btn btn-outline-secondary" href="{{.}}"><i class="bi bi-pencil"></i> Edit Settings &amp; Membership</a>{{end}}
+<a class="btn btn-outline-secondary" href="{{.SearchURL}}"><i class="bi bi-plus-circle"></i> Create Search</a>
+<a class="btn btn-primary" href="{{.EventsURL}}">View Events</a>
+{{end}}
+
+{{define "content"}}
+<div class="panel mb-4">
+  <div class="panel-head">Saved searches</div>
+  {{if .Searches}}
+  <ul class="plain-list">
+    {{range .Searches}}<li><a href="{{.URL}}">{{.Name}}</a> <code class="ms-2 text-body-secondary">{{.Query}}</code>
+      <a class="btn btn-sm btn-outline-secondary ms-auto" href="{{.EditURL}}">Edit</a></li>{{end}}
+  </ul>
+  {{else}}
+  <p class="panel-body text-body-secondary mb-0">No saved searches. <a href="{{.SearchURL}}">Create one</a>, or use Save Search in the event viewer.</p>
+  {{end}}
+</div>
+
+<div class="panel">
+  <div class="panel-head d-flex align-items-center gap-2 flex-wrap">
+    <span>Systems <span class="text-body-secondary fw-normal">({{.Total}})</span></span>
+    <form class="ms-auto d-flex gap-2" method="get">
+      <input class="form-control form-control-sm" name="filter" value="{{.Filter}}" placeholder="Example: www, db?.core, web*sjc*" aria-label="Filter systems">
+      <button class="btn btn-sm btn-outline-secondary">Filter</button>
+      {{if .Filter}}<a class="btn btn-sm btn-link" href="?">Clear</a>{{end}}
+    </form>
+  </div>
+  {{if .Systems}}
+  <ul class="system-list">
+    {{range .Systems}}<li>
+      <span class="dot dot-{{.Activity}}"></span>
+      <a class="name" href="{{.URL}}">{{.Name}}</a>
+      <span class="seen"{{with .SeenAt}} title="{{.}}"{{end}}>{{.Seen}}</span>
+      <a class="btn btn-sm btn-outline-secondary" href="{{.Events}}">Events</a>
+      <a class="btn btn-sm btn-outline-secondary" href="{{.URL}}">Settings</a>
+    </li>{{end}}
+  </ul>
+  {{else}}
+  <p class="panel-body text-body-secondary mb-0">{{if .Filter}}No systems match that filter.{{else}}No systems in this group yet.{{end}}</p>
+  {{end}}
+  {{if .Pages}}
+  <nav class="panel-foot"><ul class="pagination pagination-sm justify-content-center mb-0">
+    <li class="page-item{{if not .PrevURL}} disabled{{end}}"><a class="page-link" href="{{or .PrevURL "#"}}">« Previous</a></li>
+    {{range .Pages}}<li class="page-item{{if .Current}} active{{end}}"><a class="page-link" href="{{.URL}}">{{.N}}</a></li>{{end}}
+    <li class="page-item{{if not .NextURL}} disabled{{end}}"><a class="page-link" href="{{or .NextURL "#"}}">Next »</a></li>
+  </ul></nav>
+  {{end}}
+</div>
+{{end}}

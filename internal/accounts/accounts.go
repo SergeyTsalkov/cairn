@@ -6,6 +6,7 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,6 +52,30 @@ type Login struct {
 	AccountName        string
 	Email              string
 	SessionsValidAfter time.Time
+	Name               string // optional display name, set on the profile page
+	Prefs              Prefs
+}
+
+// Prefs are a login's event viewer preferences.
+type Prefs struct {
+	// Which parts of messages become search links.
+	LinkIPs    bool `json:"link_ips"`
+	LinkEmails bool `json:"link_emails"`
+	LinkUUIDs  bool `json:"link_uuids"`
+	LinkURLs   bool `json:"link_urls"`
+	// Favicon marks the tab when live events arrive while it's in the background.
+	Favicon bool `json:"favicon"`
+}
+
+// DefaultPrefs apply to settings a login hasn't changed.
+func DefaultPrefs() Prefs { return Prefs{LinkIPs: true, Favicon: true} }
+
+// Display is the name to show for a login: its name, or else its email.
+func (l *Login) Display() string {
+	if l.Name != "" {
+		return l.Name
+	}
+	return l.Email
 }
 
 type Store struct {
@@ -160,18 +185,24 @@ func hash(password string) (string, error) {
 	return string(h), err
 }
 
-const loginCols = `l.id, l.created_at, l.account_id, a.name, l.email, l.sessions_valid_after`
+const loginCols = `l.id, l.created_at, l.account_id, a.name, l.email, l.sessions_valid_after, l.name, l.prefs`
 const loginFrom = ` FROM logins l JOIN accounts a ON a.id = l.account_id `
 
 func scanLogin(row pgx.Row, extra ...any) (*Login, error) {
 	var l Login
-	dest := append([]any{&l.ID, &l.CreatedAt, &l.AccountID, &l.AccountName, &l.Email, &l.SessionsValidAfter}, extra...)
+	var prefs []byte
+	dest := append([]any{&l.ID, &l.CreatedAt, &l.AccountID, &l.AccountName, &l.Email, &l.SessionsValidAfter,
+		&l.Name, &prefs}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrLoginNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	l.Prefs = DefaultPrefs() // keys missing from the stored JSON keep these
+	if err := json.Unmarshal(prefs, &l.Prefs); err != nil {
+		return nil, fmt.Errorf("login %d preferences: %w", l.ID, err)
 	}
 	return &l, nil
 }
@@ -301,4 +332,42 @@ func (s *Store) Authenticate(ctx context.Context, email, password string) (*Logi
 		return nil, ErrBadCredentials
 	}
 	return l, nil
+}
+
+// AccountLogins lists an account's logins by email.
+func (s *Store) AccountLogins(ctx context.Context, accountID int64) ([]Login, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+loginCols+loginFrom+`WHERE l.account_id = $1 ORDER BY l.email`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Login
+	for rows.Next() {
+		l, err := scanLogin(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *l)
+	}
+	return out, rows.Err()
+}
+
+// SetName sets a login's display name ("" for none).
+func (s *Store) SetName(ctx context.Context, loginID int64, name string) error {
+	name = strings.TrimSpace(name)
+	if len(name) > 200 {
+		return fmt.Errorf("name is too long")
+	}
+	_, err := s.db.Exec(ctx, `UPDATE logins SET name = $2 WHERE id = $1`, loginID, name)
+	return err
+}
+
+// SetPrefs saves a login's viewer preferences.
+func (s *Store) SetPrefs(ctx context.Context, loginID int64, p Prefs) error {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `UPDATE logins SET prefs = $2 WHERE id = $1`, loginID, b)
+	return err
 }

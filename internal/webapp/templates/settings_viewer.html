@@ -1,0 +1,36 @@
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    <form method="post">
+      <h2 class="bar-heading">Click-to-search</h2>
+      <p>Parts of log messages can be links that search for them. Choose which:</p>
+      {{with .Login.Prefs}}
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="link_ips" name="link_ips" value="1"{{if .LinkIPs}} checked{{end}}>
+        <label class="form-check-label" for="link_ips">IP addresses <span class="form-text">e.g. <code>203.0.113.7</code></span></label>
+      </div>
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="link_emails" name="link_emails" value="1"{{if .LinkEmails}} checked{{end}}>
+        <label class="form-check-label" for="link_emails">Email addresses <span class="form-text">e.g. <code>ryan@example.com</code></span></label>
+      </div>
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="link_uuids" name="link_uuids" value="1"{{if .LinkUUIDs}} checked{{end}}>
+        <label class="form-check-label" for="link_uuids">GUIDs / UUIDs <span class="form-text">e.g. <code>3f2c1a9e-…</code></span></label>
+      </div>
+      <div class="form-check mb-4">
+        <input class="form-check-input" type="checkbox" id="link_urls" name="link_urls" value="1"{{if .LinkURLs}} checked{{end}}>
+        <label class="form-check-label" for="link_urls">HTTP(S) URLs</label>
+      </div>
+      <h2 class="bar-heading">Display</h2>
+      <div class="form-check mb-1">
+        <input class="form-check-input" type="checkbox" id="favicon" name="favicon" value="1"{{if .Favicon}} checked{{end}}>
+        <label class="form-check-label" for="favicon">New event notification (tab icon)</label>
+      </div>
+      <p class="form-text ms-4">When live events arrive while the viewer is in a background tab, its icon gets a dot.</p>
+      {{end}}
+      <div class="form-foot"><button class="btn btn-primary">Save Preferences</button></div>
+    </form>
+  </div>
+</div>
+{{end}}

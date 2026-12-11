@@ -19,6 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/logwatcher/logserver/internal/accounts"
+	"github.com/logwatcher/logserver/internal/groups"
+	"github.com/logwatcher/logserver/internal/intakes"
+	"github.com/logwatcher/logserver/internal/searches"
 	"github.com/logwatcher/logserver/internal/session"
 )
 
@@ -38,6 +41,9 @@ type Options struct {
 	TrustedProxies []string
 	// Quiet disables request logging (for tests).
 	Quiet bool
+	// ReceiverHost is the address senders should send syslog to, shown on the
+	// Add Systems and intake pages. Empty: the host the page was requested from.
+	ReceiverHost string
 	// Context ends live views and their database listener when it's done; cancel
 	// it before shutting the app down. Nil means they run until the process ends.
 	Context context.Context
@@ -46,6 +52,9 @@ type Options struct {
 type Server struct {
 	db       *pgxpool.Pool
 	accounts *accounts.Store
+	groups   *groups.Store
+	searches *searches.Store
+	intakes  *intakes.Store
 	codec    *session.Codec
 	opts     Options
 	pages    map[string]*template.Template
@@ -69,6 +78,9 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	s := &Server{
 		db:       db,
 		accounts: accounts.NewStore(db),
+		groups:   groups.NewStore(db),
+		searches: searches.NewStore(db),
+		intakes:  intakes.NewStore(db),
 		codec:    codec,
 		opts:     opts,
 		pages:    pages,
@@ -110,10 +122,39 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 
 	// Pages that need a login list s.requireLogin explicitly. (A prefix group
 	// would also wrap every route registered after it, including public ones.)
-	app.Get("/", s.requireLogin, s.home)
-	app.Get("/logs", s.requireLogin, s.logs)
-	app.Get("/logs/live", s.requireLogin, s.live)
-	app.Post("/session/tz", s.requireLogin, s.setTimezone)
+	in := s.requireLogin
+	app.Get("/", in, s.dashboard)
+	app.Get("/logs", in, s.logs)
+	app.Get("/logs/live", in, s.live)
+	app.Post("/session/tz", in, s.setTimezone)
+	app.Get("/setup", in, s.setup)
+
+	app.Get("/groups/new", in, s.groupForm)
+	app.Post("/groups", in, s.saveGroup)
+	app.Get("/groups/:id", in, s.groupDetails)
+	app.Get("/groups/:id/edit", in, s.groupForm)
+	app.Post("/groups/:id", in, s.saveGroup)
+	app.Post("/groups/:id/delete", in, s.deleteGroup)
+	app.Get("/systems/:id", in, s.system)
+	app.Post("/systems/:id", in, s.saveSystem)
+
+	app.Get("/searches/new", in, s.searchForm)
+	app.Post("/searches", in, s.saveSearch)
+	app.Get("/searches/:id/edit", in, s.searchForm)
+	app.Post("/searches/:id", in, s.saveSearch)
+	app.Post("/searches/:id/delete", in, s.deleteSearch)
+
+	app.Get("/settings", in, func(c fiber.Ctx) error { return c.Redirect().To("/settings/profile") })
+	app.Get("/settings/profile", in, s.profile)
+	app.Post("/settings/profile", in, s.saveProfile)
+	app.Get("/settings/viewer", in, s.viewerSettings)
+	app.Post("/settings/viewer", in, s.saveViewerSettings)
+	app.Get("/settings/members", in, s.members)
+	app.Get("/settings/intakes", in, s.intakeList)
+	app.Get("/settings/intakes/:id", in, s.intakeForm)
+	app.Post("/settings/intakes/:id", in, s.saveIntake)
+	app.Get("/settings/intakes/:id/filters", in, s.filtersForm)
+	app.Post("/settings/intakes/:id/filters", in, s.saveFilters)
 
 	return app, nil
 }
@@ -121,6 +162,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 func parseTemplates() (map[string]*template.Template, error) {
 	layout, err := template.New("layout.html").Funcs(template.FuncMap{
 		"lower": strings.ToLower,
+		"add":   func(a, b int) int { return a + b },
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err

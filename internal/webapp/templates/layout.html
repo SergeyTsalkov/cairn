@@ -16,17 +16,19 @@
       integrity="sha512-t7Few9xlddEmgd3oKZQahkNI4dS6l80+eGEzFQiqtyVYdvcSG2D3Iub77R20BdotfRPA9caaRkg1tyaJiPmO0g=="
       crossorigin="anonymous" referrerpolicy="no-referrer">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml" id="favicon">
 <script src="/static/app.js" defer></script>
 {{if eq .Nav "logs"}}<script src="/static/viewer.js" defer></script>{{end}}
 </head>
-<body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}>
+<body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}{{with .Login}}{{if .Prefs.Favicon}} data-favicon="1"{{end}}{{end}}>
 <nav class="topbar">
   <a class="brand" href="/"><span class="brand-mark">›</span>logserver</a>
   {{with .Login}}
   <ul class="topnav">
-    <li><a href="/"{{if eq $.Nav "overview"}} class="active"{{end}}>Dashboard</a></li>
+    <li><a href="/"{{if eq $.Nav "dashboard"}} class="active"{{end}}>Dashboard</a></li>
     <li><a href="/logs"{{if eq $.Nav "logs"}} class="active"{{end}}>Events</a></li>
-    <li class="account" title="{{.Email}}"><span>{{.AccountName}}</span></li>
+    <li><a href="/settings"{{if eq $.Nav "settings"}} class="active"{{end}}>Settings</a></li>
+    <li class="account" title="{{.Display}} ({{.Email}})"><span>{{.AccountName}}</span></li>
     <li>
       <form method="post" action="/logout">
         <button type="submit" title="Log out ({{.Email}})" aria-label="Log out"><i class="bi bi-box-arrow-right"></i></button>
@@ -38,10 +40,41 @@
 {{if eq .Nav "logs"}}
 {{template "content" .}}
 {{else}}
+{{with .Heading}}<header class="pagehead"><div class="container-xl">
+  <h1>{{.}}</h1>
+  <div class="pagehead-actions">{{block "actions" $}}{{end}}</div>
+</div></header>{{end}}
 <main class="container-xl py-4">
+{{with .Note}}<div class="alert alert-success py-2 note" role="status"><i class="bi bi-check-circle"></i> {{.}}</div>{{end}}
 {{template "content" .}}
 </main>
 {{with .TZ}}<footer class="container-xl pb-3 small text-body-secondary">Times shown in {{.}}.</footer>{{end}}
 {{end}}
 </body>
 </html>{{end}}
+
+{{/* The left menu of settings pages; .Menu names the current one. */}}
+{{define "settingsmenu"}}
+<nav class="settings-menu list-group">
+  <a class="list-group-item{{if eq .Menu "profile"}} active{{end}}" href="/settings/profile">Profile</a>
+  <a class="list-group-item{{if eq .Menu "viewer"}} active{{end}}" href="/settings/viewer">Event Viewer</a>
+  <a class="list-group-item{{if eq .Menu "members"}} active{{end}}" href="/settings/members">Members</a>
+  <a class="list-group-item{{if eq .Menu "intakes"}} active{{end}}" href="/settings/intakes">Intakes</a>
+</nav>
+{{end}}
+
+{{/* Search syntax, shown by the viewer's ? button and the saved search form. */}}
+{{define "searchsyntax"}}
+<table class="syntax">
+  <tr><td><code>access denied</code></td><td>both words, anywhere in the message or program</td></tr>
+  <tr><td><code>"access denied"</code></td><td>the exact phrase (<code>'single quotes'</code> too)</td></tr>
+  <tr><td><code>-sshd</code></td><td>without the word (or <code>NOT sshd</code>)</td></tr>
+  <tr><td><code>sshd OR cron</code></td><td>either one</td></tr>
+  <tr><td><code>(sshd OR cron) -root</code></td><td>parentheses group terms</td></tr>
+  <tr><td><code>host:web-01</code></td><td>that system; <code>host:web-*</code> for a wildcard</td></tr>
+  <tr><td><code>program:sshd</code></td><td>that program exactly; <code>*</code> wildcards work</td></tr>
+  <tr><td><code>message:"login failed"</code></td><td>only in the message text</td></tr>
+  <tr><td><code>severity:err</code></td><td>err or worse: emerg, alert, crit, err, warning, notice, info, debug</td></tr>
+  <tr><td><code>facility:auth</code></td><td>that facility, e.g. kern, daemon, local0</td></tr>
+</table>
+{{end}}

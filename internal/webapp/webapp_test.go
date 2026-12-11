@@ -268,15 +268,21 @@ func TestAccountsSeeOnlyTheirOwnData(t *testing.T) {
 	pool.Exec(ctx, `INSERT INTO intakes (account_id, name, protocol, port, keep_months)
 	                SELECT id, 'globex-main', 'udp', 15514, 12 FROM accounts WHERE name = 'Globex'`)
 
+	gx := h.loginAs(url.Values{"email": {"hank@globex.com"}, "password": {"globexpassword"}})
 	_, acme := h.get("/", h.loginAdmin())
-	_, globex := h.get("/", h.loginAs(url.Values{"email": {"hank@globex.com"}, "password": {"globexpassword"}}))
+	_, globex := h.get("/", gx)
+	_, globexIntakes := h.get("/settings/intakes", gx)
+	_, acmeIntakes := h.get("/settings/intakes", h.loginAdmin())
 
 	if !strings.Contains(acme, "acme-web-1") || strings.Contains(acme, "globex") {
-		t.Error("Acme overview shows the wrong systems")
+		t.Error("Acme dashboard shows the wrong systems")
 	}
-	if !strings.Contains(globex, "globex-db-1") || !strings.Contains(globex, "udp/15514") ||
-		!strings.Contains(globex, "12 mo") || strings.Contains(globex, "acme-web-1") {
-		t.Error("Globex overview shows the wrong data")
+	if !strings.Contains(globex, "globex-db-1") || strings.Contains(globex, "acme-web-1") {
+		t.Error("Globex dashboard shows the wrong systems")
+	}
+	if !strings.Contains(globexIntakes, ":15514") || !strings.Contains(globexIntakes, "Keeps logs 12 months") ||
+		strings.Contains(acmeIntakes, "15514") {
+		t.Error("intakes page shows the wrong intakes")
 	}
 }
 

@@ -116,8 +116,19 @@
     setToggle(false);
   }
 
+  // Tab icon: a dot while new events arrived in a background tab (a
+  // preference, on by default).
+  var favicon = document.getElementById('favicon');
+  function markNew() {
+    if (favicon && document.body.dataset.favicon && document.hidden) favicon.href = '/static/favicon-new.svg';
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (favicon && !document.hidden) favicon.href = '/static/favicon.svg';
+  });
+
   function onEvents(e) {
     lastID = e.lastEventId;
+    markNew();
     var follow = atBottom();
     var tpl = document.createElement('template');
     tpl.innerHTML = e.data;
@@ -243,17 +254,4 @@
     watch();
   }
 
-  // ---- pop-ups in the bottom bar ----
-  // Close an open picker when clicking elsewhere, or pressing Escape.
-  function closePops(except) {
-    document.querySelectorAll('details.pop[open]').forEach(function (d) {
-      if (d !== except) d.removeAttribute('open');
-    });
-  }
-  document.addEventListener('click', function (e) {
-    closePops(e.target.closest('details.pop'));
-  });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') closePops(null);
-  });
 })();

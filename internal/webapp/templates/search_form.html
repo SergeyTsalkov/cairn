@@ -1,0 +1,41 @@
+{{define "content"}}
+<div class="panel form-panel">
+  {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+  <form method="post" action="{{.Action}}" id="search-form">
+    <div class="row g-3 mb-3">
+      <div class="col-md-6">
+        <label class="form-label" for="name">Name this search</label>
+        <input class="form-control" id="name" name="name" value="{{.Search.Name}}" required autofocus>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="group">Group</label>
+        <select class="form-select" id="group" name="group">
+          <option value="0">All Systems</option>
+          {{range .Groups}}<option value="{{.ID}}"{{if eq .ID $.GroupID}} selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+      </div>
+    </div>
+    <div class="mb-2">
+      <label class="form-label" for="query">Query</label>
+      <textarea class="form-control font-monospace" id="query" name="query" rows="3">{{.Search.Query}}</textarea>
+    </div>
+    <details class="mb-3 syntax-ref">
+      <summary>Query syntax reference</summary>
+      {{template "searchsyntax"}}
+    </details>
+    <div class="form-check mb-1">
+      <input class="form-check-input" type="checkbox" id="dashboard" name="dashboard" value="1"{{if .Search.OnDashboard}} checked{{end}}>
+      <label class="form-check-label" for="dashboard">Show search on Dashboard</label>
+    </div>
+  </form>
+  <div class="form-foot">
+    <button class="btn btn-primary" form="search-form">Save Search</button>
+    {{if .Search.ID}}
+    <a class="btn btn-outline-secondary" href="{{.EventsURL}}">View Events</a>
+    <form method="post" action="/searches/{{.Search.ID}}/delete" data-confirm="Delete the saved search “{{.Search.Name}}”?">
+      <button class="btn btn-danger">Delete</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+{{end}}

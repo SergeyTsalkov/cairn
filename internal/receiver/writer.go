@@ -59,6 +59,7 @@ var copyColumns = []string{
 
 type row struct {
 	in     *intake
+	cfg    *intakeConfig
 	values []any
 }
 
@@ -150,8 +151,8 @@ func (w *writer) add(ev event) {
 	addr := ev.src.Addr().Unmap()
 	message := syslog.Clean(m.Message)
 	header, full := syslog.SplitRaw(ev.raw, message)
-	w.batch = append(w.batch, row{in: ev.in, values: []any{
-		ev.received, int32(ev.in.KeepMonths), ev.in.AccountID, ev.in.ID, systemID,
+	w.batch = append(w.batch, row{in: ev.in, cfg: ev.cfg, values: []any{
+		ev.received, int32(ev.cfg.KeepMonths), ev.cfg.AccountID, ev.cfg.ID, systemID,
 		netip.PrefixFrom(addr, addr.BitLen()), int32(ev.src.Port()),
 		header, full, int16(m.Facility), int16(m.Severity), int16(m.Version), eventTime,
 		nullable(m.Hostname), nullable(m.AppName), nullable(m.ProcID), nullable(m.MsgID), sd,
@@ -164,32 +165,32 @@ func (w *writer) add(ev event) {
 
 // systemName is the message's hostname, lowercased (hostnames are
 // case-insensitive), or the source IP if the message names no host.
-func systemName(ev event) string {
-	if h := strings.ToLower(syslog.Clean(ev.msg.Hostname)); h != "" {
+func systemName(m *syslog.Message, src netip.AddrPort) string {
+	if h := strings.ToLower(syslog.Clean(m.Hostname)); h != "" {
 		return h
 	}
-	return ev.src.Addr().Unmap().String()
+	return src.Addr().Unmap().String()
 }
 
 // resolveSystem finds or creates the event's system. ok is false if the
 // event should be dropped.
 func (w *writer) resolveSystem(ev event) (int64, bool) {
-	in := ev.in
-	key := sysKey{in.AccountID, systemName(ev)}
+	in, cfg := ev.in, ev.cfg
+	key := sysKey{cfg.AccountID, systemName(ev.msg, ev.src)}
 	id, ok := w.systems[key]
 	if !ok {
-		if t, miss := w.unknown[key]; miss && time.Since(t) < time.Minute && !in.AutoAdd {
+		if t, miss := w.unknown[key]; miss && time.Since(t) < time.Minute && !cfg.AutoAdd {
 			in.unknown.Add(1)
 			return 0, false
 		}
 		var created bool
 		err := w.retry("system lookup", func(ctx context.Context) error {
 			var err error
-			id, created, err = w.lookupOrCreate(ctx, in, key.name)
+			id, created, err = w.lookupOrCreate(ctx, cfg, key.name)
 			return err
 		})
 		if err != nil {
-			log.Printf("resolving system %q for %s: %v", key.name, in.Listen(), err)
+			log.Printf("resolving system %q for %s: %v", key.name, in.listen, err)
 			in.failed.Add(1)
 			return 0, false
 		}
@@ -201,7 +202,7 @@ func (w *writer) resolveSystem(ev event) (int64, bool) {
 		delete(w.unknown, key)
 		w.systems[key] = id
 		if created {
-			log.Printf("new system %q in account %q (via %s)", key.name, in.AccountName, in.Listen())
+			log.Printf("new system %q in account %q (via %s)", key.name, cfg.AccountName, in.listen)
 		}
 	}
 
@@ -224,7 +225,7 @@ func (w *writer) resolveSystem(ev event) (int64, bool) {
 
 // lookupOrCreate returns the system's id, or 0 if it doesn't exist and the
 // intake doesn't auto-add. A newly created system joins the intake's group.
-func (w *writer) lookupOrCreate(ctx context.Context, in *intake, name string) (int64, bool, error) {
+func (w *writer) lookupOrCreate(ctx context.Context, in *intakeConfig, name string) (int64, bool, error) {
 	var id int64
 	err := w.r.db.QueryRow(ctx, `SELECT id FROM systems WHERE account_id = $1 AND name = $2`,
 		in.AccountID, name).Scan(&id)
@@ -273,9 +274,9 @@ func (w *writer) notify(batch []row) {
 	seen := map[int64]bool{}
 	var ids []string
 	for _, r := range batch {
-		if !seen[r.in.AccountID] {
-			seen[r.in.AccountID] = true
-			ids = append(ids, strconv.FormatInt(r.in.AccountID, 10))
+		if !seen[r.cfg.AccountID] {
+			seen[r.cfg.AccountID] = true
+			ids = append(ids, strconv.FormatInt(r.cfg.AccountID, 10))
 		}
 	}
 	ctx, cancel := opCtx()
@@ -293,7 +294,7 @@ func (w *writer) insert(batch []row) {
 	}
 	need := map[pk]bool{}
 	for _, r := range batch {
-		need[pk{partitions.MonthStart(r.values[0].(time.Time)), r.in.KeepMonths}] = true
+		need[pk{partitions.MonthStart(r.values[0].(time.Time)), r.cfg.KeepMonths}] = true
 	}
 	for p := range need {
 		err := w.retry("partition creation", func(ctx context.Context) error {
@@ -317,7 +318,7 @@ func (w *writer) insert(batch []row) {
 	for _, r := range batch {
 		err := w.retry("insert", func(ctx context.Context) error { return w.copy(ctx, []row{r}) })
 		if err != nil {
-			log.Printf("dropping event from %s: %v", r.in.Listen(), err)
+			log.Printf("dropping event from %s: %v", r.in.listen, err)
 			r.in.failed.Add(1)
 		} else {
 			r.in.stored.Add(1)

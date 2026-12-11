@@ -1,0 +1,25 @@
+{{define "actions"}}
+<a class="btn btn-primary" href="{{.EventsURL}}">View Events</a>
+{{end}}
+
+{{define "content"}}
+<div class="panel form-panel">
+  <dl class="facts">
+    <dt>Status</dt><dd><span class="dot dot-{{.Activity}}"></span> {{if .Seen}}<span title="{{.SeenAt}}">Events last seen {{.Seen}}</span>{{else}}No events yet{{end}}</dd>
+    <dt>Addresses</dt><dd class="font-monospace">{{range $i, $ip := .System.IPs}}{{if $i}}, {{end}}{{$ip}}{{else}}<span class="text-body-secondary">none recorded</span>{{end}}</dd>
+  </dl>
+  <h2 class="bar-heading">Groups</h2>
+  {{if .Groups}}
+  <form method="post" id="system-form">
+    {{range .Groups}}<div class="form-check">
+      <input class="form-check-input" type="checkbox" name="group" value="{{.ID}}" id="g{{.ID}}"{{if .Checked}} checked{{end}}>
+      <label class="form-check-label" for="g{{.ID}}">{{.Name}}</label>
+      {{with .ByPattern}}<span class="form-text ms-1">— also included by its pattern <code>{{.}}</code></span>{{end}}
+    </div>{{end}}
+  </form>
+  <div class="form-foot"><button class="btn btn-primary" form="system-form">Save Groups</button></div>
+  {{else}}
+  <p class="text-body-secondary">There are no groups yet. <a href="/groups/new">Create one</a>.</p>
+  {{end}}
+</div>
+{{end}}

@@ -1,0 +1,63 @@
+{{define "actions"}}<a class="btn btn-outline-secondary" href="/settings/intakes"><i class="bi bi-arrow-left-circle"></i> Back to Intakes</a>{{end}}
+
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    <div class="info-box mb-4">
+      <div class="intake-addr">{{.Host}}:{{.Intake.Port}} <span class="text-body-secondary fw-normal">({{if eq .Intake.Protocol "tcp"}}TCP{{else}}UDP{{end}})</span></div>
+      <div class="text-body-secondary">{{.Intake.Name}}</div>
+    </div>
+    {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+    <form method="post" class="explained">
+      <div class="row">
+        <div class="col-md-7">
+          <label class="form-label fw-semibold" for="name">Description</label>
+          <input class="form-control" id="name" name="name" value="{{.Intake.Name}}" required>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> Telling this intake from others.</div>
+      </div>
+      <div class="row">
+        <div class="col-md-7">
+          <div class="form-label fw-semibold">Accept logs from unrecognised systems?</div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="auto_add" name="auto_add" value="1"{{if .Intake.AutoAdd}} checked{{end}}>
+            <label class="form-check-label" for="auto_add">Yes, recognise logs from new systems</label>
+          </div>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> Controlling trust. Unticked, messages from systems {{.Login.AccountName}} doesn't already know are dropped.</div>
+      </div>
+      <div class="row">
+        <div class="col-md-7">
+          <label class="form-label fw-semibold" for="group">Add new systems to a group?</label>
+          <div class="d-flex align-items-center gap-2">New systems will join
+            <select class="form-select w-auto" id="group" name="group">
+              <option value="0">no group</option>
+              {{range .Groups}}<option value="{{.ID}}"{{if eq .ID $.GroupID}} selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </div>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> Most groups pick systems by name or by hand, but systems can also join based on where they log.</div>
+      </div>
+      <div class="row">
+        <div class="col-md-7">
+          <label class="form-label fw-semibold" for="keep_months">Keep logs for</label>
+          <div class="d-flex align-items-center gap-2"><input class="form-control w-auto" type="number" min="1" max="120" id="keep_months" name="keep_months" value="{{.Intake.KeepMonths}}"> months</div>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> Logs are kept at least this long, and up to a month more, since whole months are removed at once. Changes apply to logs arriving from now on.</div>
+      </div>
+      <div class="row">
+        <div class="col-md-7">
+          <div class="form-label fw-semibold">Filter logs for this intake?</div>
+          {{if .ActiveFilters}}{{.ActiveFilters}} log filter{{if ne .ActiveFilters 1}}s{{end}} active.{{else}}No log filters.{{end}} <a href="{{.URL}}/filters">Edit log filters »</a>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> Logs you never want. They're dropped before they're stored.</div>
+      </div>
+      <div class="form-foot">
+        <button class="btn btn-primary">Update</button>
+        <a class="btn btn-outline-secondary" href="/settings/intakes">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}

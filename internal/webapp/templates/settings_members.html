@@ -1,0 +1,15 @@
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    <ul class="member-list">
+      {{range .Members}}<li>
+        <i class="bi bi-person-fill"></i>
+        <div><div class="member-email">{{.Email}}{{if eq .ID $.Login.ID}} <span class="badge text-bg-secondary">you</span>{{end}}</div>
+        <div class="form-text">{{with .Name}}{{.}} · {{end}}member since {{(.CreatedAt.In $.Loc).Format "2006-01-02"}}</div></div>
+      </li>{{end}}
+    </ul>
+    <p class="text-body-secondary mt-3 mb-0">Every member can see and change everything in {{.Login.AccountName}}. Your administrator adds and removes members with <code>logctl login add</code> and <code>logctl login del</code>.</p>
+  </div>
+</div>
+{{end}}

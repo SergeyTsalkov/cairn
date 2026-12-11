@@ -136,6 +136,7 @@ func (s *Store) Create(ctx context.Context, n NewIntake) (*Intake, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.Notify(ctx)
 	all, err := s.List(ctx, "")
 	if err != nil {
 		return nil, err
@@ -162,5 +163,6 @@ func (s *Store) Delete(ctx context.Context, listen string) error {
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.Notify(ctx)
 	return nil
 }

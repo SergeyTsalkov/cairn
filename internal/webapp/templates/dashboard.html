@@ -1,0 +1,59 @@
+{{define "actions"}}
+<a class="btn btn-outline-secondary" href="/groups/new">Create Group</a>
+<a class="btn btn-primary" href="/setup">Add Systems</a>
+{{end}}
+
+{{define "content"}}
+<div class="dash">
+  {{/* Filters: plain checkboxes; CSS hides the cards they untick. */}}
+  <div class="dash-filters">
+    <span class="dash-filters-label">Filters</span>
+    <label class="switch"><input type="checkbox" id="f-recent" checked><span class="sw sw-recent"></span> Recent activity</label>
+    <label class="switch"><input type="checkbox" id="f-hour" checked><span class="sw sw-hour"></span> Inactive for 1 hour</label>
+    <label class="switch"><input type="checkbox" id="f-day" checked><span class="sw sw-day"></span> Inactive for 1 day</label>
+  </div>
+
+  {{if .Empty}}
+  <div class="alert alert-info">No systems have sent logs yet. <a href="/setup">See how to add systems</a>.</div>
+  {{end}}
+
+  <div class="cards">
+  {{range .Cards}}
+    <section class="gcard" data-act="{{.Activity}}">
+      <header>
+        <span class="dot dot-{{.Activity}}" title="{{.ActivityTxt}}"></span>
+        <h2><a href="{{.DetailsURL}}">{{.Name}}</a></h2>
+        <details class="pop gmenu">
+          <summary class="btn btn-sm btn-outline-secondary" title="Menu" aria-label="Menu for {{.Name}}"><i class="bi bi-caret-down-fill"></i></summary>
+          <div class="pop-menu">
+            {{with .EditURL}}<a href="{{.}}">Edit</a>{{end}}
+            <a href="{{.DetailsURL}}">Details</a>
+            <a href="{{.SearchURL}}">Create Search</a>
+            <a href="{{.EventsURL}}">View Events</a>
+          </div>
+        </details>
+      </header>
+      <div class="tabs">
+        <input type="radio" name="tab{{.ID}}" id="ts{{.ID}}"{{if not .ShowSystems}} checked{{end}}>
+        <label for="ts{{.ID}}">Saved Searches</label>
+        <input type="radio" name="tab{{.ID}}" id="ty{{.ID}}"{{if .ShowSystems}} checked{{end}}>
+        <label for="ty{{.ID}}">Systems</label>
+        <ul class="tab tab-searches">
+          {{range .Searches}}<li><a href="{{.URL}}" title="{{.Query}}">{{.Name}}</a><a class="edit" href="{{.EditURL}}" title="Edit" aria-label="Edit {{.Name}}"><i class="bi bi-pencil"></i></a></li>
+          {{else}}<li class="none">No saved searches. <a href="{{.SearchURL}}">Create one</a>.</li>{{end}}
+        </ul>
+        <ul class="tab tab-systems">
+          {{range .Systems}}<li><span class="dot dot-sm dot-{{.Activity}}"></span><a href="{{.URL}}">{{.Name}}</a></li>
+          {{else}}<li class="none">No systems yet.</li>{{end}}
+          {{if .More}}<li class="more"><a href="{{.MoreURL}}">and {{.More}} more…</a></li>{{end}}
+        </ul>
+      </div>
+      <footer>
+        <span{{with .SeenAt}} title="{{.}}"{{end}}>{{.Seen}}</span>
+        <a class="btn btn-sm btn-outline-secondary" href="{{.EventsURL}}">View Events</a>
+      </footer>
+    </section>
+  {{end}}
+  </div>
+</div>
+{{end}}

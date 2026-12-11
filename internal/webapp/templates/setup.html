@@ -1,0 +1,18 @@
+{{define "content"}}
+<div class="panel form-panel">
+  <p>Point a system's syslog at one of {{.Login.AccountName}}'s intakes. Systems appear on the dashboard as soon as their first message arrives{{if .Intakes}}, unless the intake only accepts systems it already knows{{end}}.</p>
+  {{range .Intakes}}
+  <h2 class="bar-heading">{{.Name}} · {{$.Host}}:{{.Port}} ({{if eq .Protocol "tcp"}}TCP{{else}}UDP{{end}})</h2>
+  {{if not .AutoAdd}}<div class="alert alert-warning py-2">This intake only accepts systems {{$.Login.AccountName}} already knows. <a href="{{.URL}}">Change that</a>.</div>{{end}}
+  <p class="mb-1"><b>rsyslog</b>: add to <code>/etc/rsyslog.d/90-logserver.conf</code>, then <code>systemctl restart rsyslog</code>:</p>
+  <pre class="code">*.* {{if eq .Protocol "tcp"}}@@{{else}}@{{end}}{{$.Host}}:{{.Port}}</pre>
+  <p class="mb-1"><b>syslog-ng</b>:</p>
+  <pre class="code">destination d_logserver { syslog("{{$.Host}}" transport("{{.Protocol}}") port({{.Port}})); };
+log { source(s_src); destination(d_logserver); };</pre>
+  <p class="mb-1"><b>Test it</b> from the system:</p>
+  <pre class="code">logger -n {{$.Host}} -P {{.Port}} --{{.Protocol}} "hello from $(hostname)"</pre>
+  {{else}}
+  <p class="text-body-secondary">{{.Login.AccountName}} has no intakes yet. Your administrator can add one with <code>logctl intake add</code>.</p>
+  {{end}}
+</div>
+{{end}}

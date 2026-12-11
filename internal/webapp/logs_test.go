@@ -3,6 +3,7 @@ package webapp
 import (
 	"context"
 	"fmt"
+	"github.com/logwatcher/logserver/internal/accounts"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -299,9 +300,9 @@ func TestLogsSearch(t *testing.T) {
 
 func TestMessageParts(t *testing.T) {
 	link := func(s string) string { return "/s/" + s }
-	render := func(msg string) string {
+	render := func(msg string, p accounts.Prefs) string {
 		var b strings.Builder
-		for _, p := range messageParts(msg, link) {
+		for _, p := range messageParts(msg, p, link) {
 			if p.URL != "" {
 				fmt.Fprintf(&b, "[%s|%s]", p.Text, p.URL)
 			} else {
@@ -310,6 +311,7 @@ func TestMessageParts(t *testing.T) {
 		}
 		return b.String()
 	}
+	ips := accounts.DefaultPrefs()
 	for in, want := range map[string]string{
 		"Failed password from 192.168.4.20 port 22": "Failed password from [192.168.4.20|/s/192.168.4.20] port 22",
 		"10.0.0.1->10.0.0.2":                        "[10.0.0.1|/s/10.0.0.1]->[10.0.0.2|/s/10.0.0.2]",
@@ -317,10 +319,27 @@ func TestMessageParts(t *testing.T) {
 		"256.1.1.1 is not an address":               "256.1.1.1 is not an address",
 		"ends with 8.8.8.8":                         "ends with [8.8.8.8|/s/8.8.8.8]",
 		"no addresses here":                         "no addresses here",
+		"mail to bob@example.com":                   "mail to bob@example.com", // emails off by default
 	} {
-		if got := render(in); got != want {
+		if got := render(in, ips); got != want {
 			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
 		}
+	}
+
+	all := accounts.Prefs{LinkIPs: true, LinkEmails: true, LinkUUIDs: true, LinkURLs: true}
+	for in, want := range map[string]string{
+		"to <bob.smith@mail.example.com>, relay=x":      "to <[bob.smith@mail.example.com|/s/bob.smith@mail.example.com]>, relay=x",
+		"req 3f2c1a9e-0b7d-4c1e-9a55-2f1e0c9b8a77 done": "req [3f2c1a9e-0b7d-4c1e-9a55-2f1e0c9b8a77|/s/3f2c1a9e-0b7d-4c1e-9a55-2f1e0c9b8a77] done",
+		// A URL is one link, even with an address inside; trailing punctuation stays out.
+		"see http://10.0.0.5:8080/health?x=1.": "see [http://10.0.0.5:8080/health?x=1|/s/http://10.0.0.5:8080/health?x=1].",
+		"from 10.0.0.5 to ops@example.com":     "from [10.0.0.5|/s/10.0.0.5] to [ops@example.com|/s/ops@example.com]",
+	} {
+		if got := render(in, all); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
+		}
+	}
+	if got := render("from 10.0.0.5", accounts.Prefs{}); got != "from 10.0.0.5" {
+		t.Errorf("all links off: %s", got)
 	}
 }
 

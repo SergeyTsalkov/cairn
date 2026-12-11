@@ -31,6 +31,7 @@ var (
 func (s *Server) live(c fiber.Ctx) error {
 	l := c.Locals(loginKey).(*accounts.Login)
 	loc := s.location(c)
+	prefs := loginOf(c).Prefs // the stream writer below must not use c
 	p := logParams{System: c.Query("system"), Group: c.Query("group"), Q: strings.TrimSpace(c.Query("q"))}
 	f, _, searchError, err := s.viewFilter(c.Context(), l.AccountID, p)
 	if err != nil {
@@ -94,7 +95,7 @@ func (s *Server) live(c fiber.Ctx) error {
 			cursor = events.Cursor{At: maxTime(cursor.At, last.ReceivedAt), ID: last.ID}
 			var buf bytes.Buffer
 			if err := page.ExecuteTemplate(&buf, "live", map[string]any{
-				"Events": eventViews(evs, loc, p), "Skipped": skipped,
+				"Events": eventViews(evs, loc, p, prefs), "Skipped": skipped,
 			}); err != nil {
 				log.Printf("live view: rendering: %v", err)
 				return false

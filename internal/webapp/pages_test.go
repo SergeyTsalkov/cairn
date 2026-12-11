@@ -1,0 +1,406 @@
+package webapp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/logwatcher/logserver/internal/intakes"
+	"github.com/logwatcher/logserver/internal/testdb"
+)
+
+// pagesSetup seeds events (Acme: web-01, db-01 and group "web"; Globex:
+// gx-01) and returns logged-in cookies for Acme and Globex.
+func pagesSetup(t *testing.T) (h *harness, acme, globex string, q func(sql string, args ...any) int64) {
+	h = setup(t)
+	seedEvents(t, h)
+	ctx := context.Background()
+	if _, err := h.store.CreateLogin(ctx, "Globex", "hank@globex.com", "globexpassword"); err != nil {
+		t.Fatal(err)
+	}
+	pool := testdb.Pool(t)
+	// q runs SQL and returns the first column of the first row (0 if none).
+	q = func(sql string, args ...any) int64 {
+		t.Helper()
+		var v int64
+		rows, err := pool.Query(ctx, sql, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		if rows.Next() {
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	return h, h.loginAdmin(), h.loginAs(url.Values{"email": {"hank@globex.com"}, "password": {"globexpassword"}}), q
+}
+
+func id(n int64) string { return fmt.Sprint(n) }
+
+func wantRedirect(t *testing.T, resp *http.Response, body, prefix string) string {
+	t.Helper()
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), prefix) {
+		t.Fatalf("want a redirect to %s, got %d %s\n%s", prefix, resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+	return resp.Header.Get("Location")
+}
+
+func TestNewPagesRequireLogin(t *testing.T) {
+	h := setup(t)
+	for _, p := range []string{"/", "/setup", "/groups/new", "/groups/all", "/groups/1", "/groups/1/edit", "/systems/1",
+		"/searches/new", "/searches/1/edit", "/settings/profile", "/settings/viewer", "/settings/members",
+		"/settings/intakes", "/settings/intakes/1", "/settings/intakes/1/filters"} {
+		if resp, _ := h.get(p, ""); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
+			t.Errorf("GET %s logged out: %d %s", p, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	for _, p := range []string{"/groups", "/groups/1", "/groups/1/delete", "/systems/1", "/searches", "/searches/1",
+		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/intakes/1", "/settings/intakes/1/filters"} {
+		// Not a redirect for a POST: the form's data would be lost anyway.
+		if resp, _ := h.postForm(p, url.Values{"name": {"x"}}, ""); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("POST %s logged out: %d", p, resp.StatusCode)
+		}
+	}
+}
+
+func TestGroups(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	db01 := q(`SELECT id FROM systems WHERE name = 'db-01'`)
+	gx01 := q(`SELECT id FROM systems WHERE name = 'gx-01'`)
+
+	// Create: a pattern, a picked system, and another account's system (ignored).
+	resp, body := h.postForm("/groups", url.Values{"name": {"Webs"}, "include": {" WEB-*, web-*,"},
+		"system": {id(db01), id(gx01)}}, acme)
+	saved := wantRedirect(t, resp, body, "/groups/")
+	gid := q(`SELECT id FROM groups WHERE name = 'Webs'`)
+	loc := "/groups/" + id(gid)
+	if saved != loc+"?note=Group+saved." {
+		t.Errorf("redirected to %s", saved)
+	}
+	if q(`SELECT count(*) FROM group_system WHERE group_id = $1`, gid) != 1 {
+		t.Error("another account's system was added to the group")
+	}
+	if inc := q(`SELECT cardinality(include) FROM groups WHERE id = $1`, gid); inc != 1 {
+		t.Errorf("include patterns not normalised: %d", inc)
+	}
+
+	// Details: pattern members and picked ones; a system that appears later
+	// joins by its name, with no edit.
+	q(`INSERT INTO systems (account_id, name) SELECT account_id, 'web-02' FROM systems WHERE name = 'web-01'`)
+	_, body = h.get(saved, acme)
+	for _, want := range []string{"Group saved.", "web-01", "web-02", "db-01", "(3)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("group page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "gx-01") {
+		t.Error("group page shows another account's system")
+	}
+	_, body = h.get(loc+"?filter=web", acme)
+	if !strings.Contains(body, "web-02") || strings.Contains(body, ">db-01<") {
+		t.Error("system filter doesn't work")
+	}
+
+	// The viewer's group filter follows pattern membership too.
+	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header,
+		facility, severity, syslog_version, message)
+		SELECT now(), 3, account_id, 0, id, '10.0.0.8', '', 1, 6, 0, 'from the new web box' FROM systems WHERE name = 'web-02'`)
+	_, body = h.get("/logs?group=Webs", acme)
+	if !strings.Contains(body, "from the new web box") || !strings.Contains(body, "message number 001") {
+		t.Error("viewer's group filter misses pattern or picked members")
+	}
+
+	// The dashboard has a card per group, after All Systems.
+	_, body = h.get("/", acme)
+	all, webs := strings.Index(body, ">All Systems<"), strings.Index(body, ">Webs<")
+	if all < 0 || webs < all || !strings.Contains(body, `href="/logs?group=Webs"`) {
+		t.Error("dashboard cards missing or out of order")
+	}
+
+	// Validation: re-shows the form with the problem and what was typed.
+	for name, form := range map[string]url.Values{
+		"duplicate":   {"name": {"web"}},
+		"blank":       {"name": {"  "}},
+		"built in":    {"name": {"all systems"}},
+		"match-all":   {"name": {"Everything"}, "include": {"*"}},
+		"match-all ?": {"name": {"Everything"}, "include": {"web*, ?*"}},
+	} {
+		resp, body := h.postForm("/groups", form, acme)
+		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "alert-danger") {
+			t.Errorf("%s: %d", name, resp.StatusCode)
+		}
+	}
+
+	// Another account can't see, change or delete it.
+	for _, p := range []string{loc, loc + "/edit"} {
+		if resp, _ := h.get(p, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("Globex GET %s: %d", p, resp.StatusCode)
+		}
+	}
+	if resp, _ := h.postForm(loc, url.Values{"name": {"pwned"}}, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex update: %d", resp.StatusCode)
+	}
+	if resp, _ := h.postForm(loc+"/delete", nil, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex delete: %d", resp.StatusCode)
+	}
+
+	// Edit: rename, drop the pattern.
+	resp, body = h.postForm(loc, url.Values{"name": {"Web boxes"}, "include": {""}, "system": {id(db01)}}, acme)
+	wantRedirect(t, resp, body, loc)
+	_, body = h.get(loc, acme)
+	if !strings.Contains(body, "Web boxes") || strings.Contains(body, "web-02") {
+		t.Error("edit didn't apply")
+	}
+
+	// Delete: an intake that fed it and a saved search in it survive.
+	q(`INSERT INTO intakes (account_id, group_id, name, protocol, port) VALUES ((SELECT account_id FROM groups WHERE id = $1), $1, 'feeds', 'udp', 19999)`, gid)
+	q(`INSERT INTO saved_searches (account_id, group_id, name, query) SELECT account_id, id, 'kept', 'x' FROM groups WHERE id = $1`, gid)
+	resp, body = h.postForm(loc+"/delete", nil, acme)
+	wantRedirect(t, resp, body, "/")
+	if q(`SELECT count(*) FROM groups WHERE id = $1`, gid) != 0 ||
+		q(`SELECT count(*) FROM intakes WHERE name = 'feeds' AND group_id IS NULL`) != 1 ||
+		q(`SELECT count(*) FROM saved_searches WHERE name = 'kept' AND group_id IS NULL`) != 1 {
+		t.Error("delete didn't remove the group cleanly")
+	}
+}
+
+func TestSystemPage(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	web01 := q(`SELECT id FROM systems WHERE name = 'web-01'`)
+	q(`INSERT INTO system_ip (system_id, ip) VALUES ($1, '10.0.0.7')`, web01)
+	q(`INSERT INTO groups (account_id, name, include) SELECT account_id, 'Pattern', '{web-*}' FROM systems WHERE id = $1`, web01)
+	q(`INSERT INTO groups (account_id, name) SELECT account_id, 'Other' FROM systems WHERE id = $1`, web01)
+	other := q(`SELECT id FROM groups WHERE name = 'Other'`)
+	page := "/systems/" + id(web01)
+
+	_, body := h.get(page, acme)
+	for _, want := range []string{"10.0.0.7", "also included by its pattern <code>web-*</code>", `value="` + id(other) + `"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("system page lacks %q", want)
+		}
+	}
+	resp, body := h.postForm(page, url.Values{"group": {id(other)}}, acme)
+	wantRedirect(t, resp, body, page)
+	if q(`SELECT count(*) FROM group_system WHERE system_id = $1`, web01) != 1 ||
+		q(`SELECT count(*) FROM group_system WHERE system_id = $1 AND group_id = $2`, web01, other) != 1 {
+		t.Error("groups not saved")
+	}
+	if resp, _ := h.get(page, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex sees Acme's system: %d", resp.StatusCode)
+	}
+	if resp, _ := h.postForm(page, url.Values{}, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex changes Acme's system: %d", resp.StatusCode)
+	}
+}
+
+func TestSavedSearches(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	web := q(`SELECT id FROM groups WHERE name = 'web'`)
+
+	// The viewer's Save Search button carries the search, group and system.
+	_, body := h.get("/logs?system=web-01&q=failed", acme)
+	if !strings.Contains(body, `href="/searches/new?q=host%3Aweb-01&#43;%28failed%29"`) {
+		t.Error("Save Search link doesn't carry the system and query")
+	}
+	_, body = h.get("/searches/new?q=boom&groupname=web", acme)
+	if !strings.Contains(body, `<option value="`+id(web)+`" selected>web</option>`) || !strings.Contains(body, ">boom</textarea>") {
+		t.Error("form not prefilled from the viewer")
+	}
+
+	// A broken query is refused with the parser's message.
+	resp, body := h.postForm("/searches", url.Values{"name": {"Bad"}, "query": {`"open`}}, acme)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "never closed") {
+		t.Errorf("bad query: %d", resp.StatusCode)
+	}
+	// A group from another account is refused.
+	gx := q(`INSERT INTO groups (account_id, name) SELECT id, 'gx group' FROM accounts WHERE name = 'Globex' RETURNING id`)
+	if resp, _ := h.postForm("/searches", url.Values{"name": {"X"}, "query": {"x"}, "group": {id(gx)}}, acme); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("another account's group: %d", resp.StatusCode)
+	}
+
+	// Saved, it's on the dashboard card and the group page, linking to the viewer.
+	resp, body = h.postForm("/searches", url.Values{"name": {"Failures"}, "query": {"failed -cron"}, "group": {id(web)}, "dashboard": {"1"}}, acme)
+	wantRedirect(t, resp, body, "/groups/"+id(web))
+	sid := q(`SELECT id FROM saved_searches WHERE name = 'Failures'`)
+	link := `href="/logs?group=web&amp;q=failed&#43;-cron"`
+	_, body = h.get("/", acme)
+	if !strings.Contains(body, link) || !strings.Contains(body, ">Failures<") {
+		t.Error("saved search missing from the dashboard")
+	}
+	_, body = h.get("/groups/"+id(web), acme)
+	if !strings.Contains(body, link) {
+		t.Error("saved search missing from the group page")
+	}
+
+	// Hidden from the dashboard, it still shows on its group's page.
+	edit := "/searches/" + id(sid)
+	resp, body = h.postForm(edit, url.Values{"name": {"Failures"}, "query": {"failed"}, "group": {id(web)}}, acme)
+	wantRedirect(t, resp, body, "/groups/")
+	if _, body = h.get("/", acme); strings.Contains(body, ">Failures<") {
+		t.Error("search hidden from the dashboard still shows there")
+	}
+	if _, body = h.get("/groups/"+id(web), acme); !strings.Contains(body, ">Failures<") {
+		t.Error("hidden search missing from its group page")
+	}
+
+	// Another account can't see or change it.
+	if resp, _ := h.get(edit+"/edit", globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex edit form: %d", resp.StatusCode)
+	}
+	if resp, _ := h.postForm(edit, url.Values{"name": {"pwned"}, "query": {"x"}}, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex update: %d", resp.StatusCode)
+	}
+	if resp, _ := h.postForm(edit+"/delete", nil, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex delete: %d", resp.StatusCode)
+	}
+	if _, body = h.get("/", globex); strings.Contains(body, "Failures") {
+		t.Error("Globex dashboard shows Acme's search")
+	}
+
+	resp, body = h.postForm(edit+"/delete", nil, acme)
+	wantRedirect(t, resp, body, "/")
+	if q(`SELECT count(*) FROM saved_searches WHERE id = $1`, sid) != 0 {
+		t.Error("not deleted")
+	}
+}
+
+func TestSettingsPages(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	ctx := context.Background()
+	h.store.CreateLogin(ctx, "Acme", "second@acme.com", "secondpassword")
+
+	// Profile: a display name.
+	resp, body := h.postForm("/settings/profile", url.Values{"name": {"Ada Admin"}}, acme)
+	wantRedirect(t, resp, body, "/settings/profile")
+	if _, body = h.get("/settings/profile", acme); !strings.Contains(body, `value="Ada Admin"`) {
+		t.Error("name not saved")
+	}
+
+	// Members: the account's logins only.
+	_, body = h.get("/settings/members", acme)
+	if !strings.Contains(body, "admin@acme.com") || !strings.Contains(body, "second@acme.com") || strings.Contains(body, "globex") {
+		t.Error("members page shows the wrong logins")
+	}
+
+	// Viewer preferences change which parts of messages are links.
+	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header,
+		facility, severity, syslog_version, message)
+		SELECT now(), 3, account_id, 0, id, '10.0.0.8', '', 1, 6, 0, 'mail for ops@example.com from 10.1.2.3' FROM systems WHERE name = 'web-01'`)
+	emailLink := `<a class="ip" href="/logs?q=ops%40example.com">ops@example.com</a>`
+	ipLink := `>10.1.2.3</a>`
+	if _, body = h.get("/logs", acme); strings.Contains(body, emailLink) || !strings.Contains(body, ipLink) {
+		t.Error("default links wrong (want IPs, not emails)")
+	}
+	resp, body = h.postForm("/settings/viewer", url.Values{"link_emails": {"1"}}, acme)
+	wantRedirect(t, resp, body, "/settings/viewer")
+	if _, body = h.get("/logs", acme); !strings.Contains(body, emailLink) || strings.Contains(body, ipLink) {
+		t.Error("saved link preferences not applied")
+	}
+	if strings.Contains(body, `data-favicon`) {
+		t.Error("favicon preference unticked but still on")
+	}
+	if _, body = h.get("/logs", globex); strings.Contains(body, "ops@example") {
+		t.Error("Globex sees Acme's events")
+	}
+}
+
+func TestIntakeSettings(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	ctx := context.Background()
+	in := q(`INSERT INTO intakes (account_id, name, protocol, port) SELECT id, 'main', 'udp', 15514 FROM accounts WHERE name = 'Acme' RETURNING id`)
+	web := q(`SELECT id FROM groups WHERE name = 'web'`)
+	gx := q(`INSERT INTO groups (account_id, name) SELECT id, 'gx group' FROM accounts WHERE name = 'Globex' RETURNING id`)
+	page := "/settings/intakes/" + id(in)
+
+	// Changes notify the receiver.
+	conn, err := testdb.Pool(t).Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN "+intakes.ChangedChannel); err != nil {
+		t.Fatal(err)
+	}
+	notified := func() bool {
+		wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_, err := conn.Conn().WaitForNotification(wctx)
+		return err == nil
+	}
+
+	_, body := h.get("/settings/intakes", acme)
+	if !strings.Contains(body, "example.com:15514") || !strings.Contains(body, "Accepts unrecognised senders") {
+		t.Error("intake list wrong")
+	}
+	_, body = h.get("/setup", acme)
+	if !strings.Contains(body, "*.* @example.com:15514") || !strings.Contains(body, "--udp") {
+		t.Error("setup instructions wrong")
+	}
+
+	resp, body := h.postForm(page, url.Values{"name": {"Main feed"}, "group": {id(web)}, "keep_months": {"6"}}, acme)
+	wantRedirect(t, resp, body, "/settings/intakes")
+	if q(`SELECT count(*) FROM intakes WHERE id = $1 AND name = 'Main feed' AND NOT auto_add AND group_id = $2 AND keep_months = 6`, in, web) != 1 {
+		t.Error("settings not saved")
+	}
+	if !notified() {
+		t.Error("no notification after saving settings")
+	}
+	for name, form := range map[string]url.Values{
+		"keep 0":        {"name": {"x"}, "keep_months": {"0"}},
+		"blank name":    {"name": {""}, "keep_months": {"3"}},
+		"other's group": {"name": {"x"}, "keep_months": {"3"}, "group": {id(gx)}},
+	} {
+		if resp, _ := h.postForm(page, form, acme); resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d", name, resp.StatusCode)
+		}
+	}
+
+	// Filters: a bad regex is pointed out by row; blanks are dropped.
+	filters := page + "/filters"
+	resp, body = h.postForm(filters, url.Values{"rows": {"3"},
+		"pattern0": {"noise"}, "kind0": {"string"}, "active0": {"1"},
+		"pattern1": {"(unclosed"}, "kind1": {"regex"}, "active1": {"1"}}, acme)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Filter 2: not a valid regular expression") ||
+		!strings.Contains(body, `value="(unclosed"`) {
+		t.Errorf("bad regex: %d", resp.StatusCode)
+	}
+	resp, body = h.postForm(filters, url.Values{"rows": {"4"},
+		"pattern0": {"noise"}, "kind0": {"string"}, "active0": {"1"}, "description0": {"chatter"},
+		"pattern1": {`^\S+ CRON`}, "kind1": {"regex"},
+		"pattern2": {""}, "kind2": {"string"}, "active2": {"1"}}, acme)
+	wantRedirect(t, resp, body, filters)
+	if q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1`, in) != 2 ||
+		q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1 AND pattern = '^\S+ CRON' AND is_regex AND NOT active`, in) != 1 {
+		t.Error("filters not saved as entered")
+	}
+	if !notified() {
+		t.Error("no notification after saving filters")
+	}
+	_, body = h.get(filters, acme)
+	if !strings.Contains(body, `value="chatter"`) {
+		t.Error("filters page doesn't show saved filters")
+	}
+
+	// Another account can't see or change any of it.
+	for _, p := range []string{page, filters} {
+		if resp, _ := h.get(p, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("Globex GET %s: %d", p, resp.StatusCode)
+		}
+		if resp, _ := h.postForm(p, url.Values{"name": {"x"}, "keep_months": {"3"}, "rows": {"0"}}, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("Globex POST %s: %d", p, resp.StatusCode)
+		}
+	}
+	if _, body = h.get("/settings/intakes", globex); strings.Contains(body, "15514") {
+		t.Error("Globex sees Acme's intake")
+	}
+}

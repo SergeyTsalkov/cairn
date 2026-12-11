@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="panel form-panel">
+  {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+  <form method="post" action="{{.Action}}" id="group-form">
+    <div class="mb-4">
+      <label class="form-label" for="name">Name</label>
+      <input class="form-control" id="name" name="name" value="{{.Group.Name}}" placeholder="Example: Web servers" required autofocus>
+    </div>
+    <h2 class="bar-heading">Systems</h2>
+    <div class="mb-3">
+      <label class="form-label" for="include">Include systems named:</label>
+      <input class="form-control font-monospace" id="include" name="include" value="{{.Include}}">
+      <div class="form-text">Use shell wildcards (<code>*</code> any run, <code>?</code> one character) and separate patterns with commas. Example: <code>*ec2*, sjc?web*</code>. Systems that appear later join automatically.</div>
+    </div>
+    <div class="pick-box">
+      <p class="mb-2">You can also choose from the following systems:</p>
+      {{if .Picks}}
+      <div class="pick-grid">
+        {{range .Picks}}<label><input type="checkbox" class="form-check-input" name="system" value="{{.ID}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>{{end}}
+      </div>
+      {{else}}<p class="text-body-secondary mb-0">No systems yet.</p>{{end}}
+    </div>
+  </form>
+  <div class="form-foot">
+    <button class="btn btn-primary" form="group-form">{{if .Group.ID}}Update{{else}}Create Group{{end}}</button>
+    {{if .Group.ID}}
+    <form method="post" action="/groups/{{.Group.ID}}/delete" data-confirm="Delete the group “{{.Group.Name}}”? Its systems and logs stay; its saved searches move to All Systems.">
+      <button class="btn btn-danger">Delete this group</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+{{end}}

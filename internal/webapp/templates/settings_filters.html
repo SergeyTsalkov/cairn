@@ -1,0 +1,38 @@
+{{define "actions"}}<a class="btn btn-outline-secondary" href="{{.URL}}"><i class="bi bi-arrow-left-circle"></i> Back to Intake</a>{{end}}
+
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    <h2 class="bar-heading">{{.Intake.Name}} <span class="fw-normal">· {{.Intake.Protocol}}/{{.Intake.Port}}</span></h2>
+    <p><b>What's this for?</b> Logs you never want. Matching messages are dropped as they arrive, before they're stored, and only messages arriving after you save are affected.
+      Filters are case-sensitive and match the line as the viewer shows it, without the time: <code>host program: message</code>.
+      So <code>^\S+ CRON</code> (a regular expression) drops everything from programs named CRON.</p>
+    {{with .Problem}}<div class="alert alert-danger">Filter {{add $.ProblemRow 1}}: {{.}}</div>{{end}}
+    <form method="post">
+      <input type="hidden" name="rows" value="{{len .Rows}}">
+      <table class="table filter-table align-middle">
+        <thead><tr><th>Filter</th><th>Description</th><th class="text-center">Active?</th></tr></thead>
+        <tbody>
+        {{range $i, $f := .Rows}}<tr{{if eq $i $.ProblemRow}} class="table-danger"{{end}}>
+          <td>
+            <input class="form-control font-monospace" name="pattern{{$i}}" value="{{$f.Pattern}}" aria-label="Filter {{add $i 1}}">
+            <div class="mt-1">
+              <label class="me-3"><input type="radio" class="form-check-input" name="kind{{$i}}" value="string"{{if not $f.Regex}} checked{{end}}> String</label>
+              <label><input type="radio" class="form-check-input" name="kind{{$i}}" value="regex"{{if $f.Regex}} checked{{end}}> Regex</label>
+            </div>
+          </td>
+          <td><input class="form-control" name="description{{$i}}" value="{{$f.Description}}" placeholder="What's this for?" aria-label="Description {{add $i 1}}"></td>
+          <td class="text-center"><input type="checkbox" class="form-check-input" name="active{{$i}}" value="1"{{if $f.Active}} checked{{end}} aria-label="Active {{add $i 1}}"></td>
+        </tr>{{end}}
+        </tbody>
+      </table>
+      <p class="form-text">To remove a filter, clear its pattern. To add more than these blank rows, save and more appear.</p>
+      <div class="form-foot">
+        <button class="btn btn-primary">Save Log Filters</button>
+        <a class="btn btn-outline-secondary" href="{{.URL}}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}

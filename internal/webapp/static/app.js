@@ -19,3 +19,26 @@
     }).then(function (r) { if (r.ok) location.reload(); });
   }
 })();
+
+// Pop-up menus (<details class="pop">): close when clicking elsewhere or
+// pressing Escape.
+(function () {
+  function closePops(except) {
+    document.querySelectorAll('details.pop[open]').forEach(function (d) {
+      if (d !== except) d.removeAttribute('open');
+    });
+  }
+  document.addEventListener('click', function (e) {
+    closePops(e.target.closest('details.pop'));
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closePops(null);
+  });
+})();
+
+// Forms with data-confirm ask first (e.g. deleting). Without the script they
+// submit directly.
+document.addEventListener('submit', function (e) {
+  var msg = e.target.dataset && e.target.dataset.confirm;
+  if (msg && !window.confirm(msg)) e.preventDefault();
+});

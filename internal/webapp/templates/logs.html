@@ -45,18 +45,7 @@
     <details class="pop bar-help">
       <summary title="Search help" aria-label="Search help"><i class="bi bi-question-circle"></i></summary>
       <div class="pop-panel pop-help">
-        <table>
-          <tr><td><code>access denied</code></td><td>both words, anywhere in the message or program</td></tr>
-          <tr><td><code>"access denied"</code></td><td>the exact phrase (<code>'single quotes'</code> too)</td></tr>
-          <tr><td><code>-sshd</code></td><td>without the word (or <code>NOT sshd</code>)</td></tr>
-          <tr><td><code>sshd OR cron</code></td><td>either one</td></tr>
-          <tr><td><code>(sshd OR cron) -root</code></td><td>parentheses group terms</td></tr>
-          <tr><td><code>host:web-01</code></td><td>that system; <code>host:web-*</code> for a wildcard</td></tr>
-          <tr><td><code>program:sshd</code></td><td>that program exactly; <code>*</code> wildcards work</td></tr>
-          <tr><td><code>message:"login failed"</code></td><td>only in the message text</td></tr>
-          <tr><td><code>severity:err</code></td><td>err or worse: emerg, alert, crit, err, warning, notice, info, debug</td></tr>
-          <tr><td><code>facility:auth</code></td><td>that facility, e.g. kern, daemon, local0</td></tr>
-        </table>
+        {{template "searchsyntax"}}
         <div class="pop-note">Case doesn't matter. Words match inside longer words, so <code>10.1.2.3</code> also finds 10.1.2.30. Searches cover the time range set with the <i class="bi bi-clock"></i> button, 30 days by default.</div>
       </div>
     </details>
@@ -90,6 +79,8 @@
       {{with $.TZ}}<div class="pop-note">Times are in {{.}}.</div>{{end}}
     </div>
   </details>
+
+  <a class="bar-btn bar-save" href="{{.SaveSearchURL}}" title="Save this search, to reuse it and run alerts on it"><i class="bi bi-bookmark-plus"></i> <span>Save Search</span></a>
 
   <div class="bar-blue">
     <a class="bar-live" id="live-toggle" data-pager="latest" href="{{.LatestURL}}" title="Jump to the latest events"><i class="bi bi-arrow-down-circle"></i><span>Latest</span></a>

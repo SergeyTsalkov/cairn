@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+    <form method="post" id="profile-form">
+      <div class="mb-3">
+        <label class="form-label" for="name">Name</label>
+        <input class="form-control" id="name" name="name" value="{{.Login.Name}}" placeholder="Optional">
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="email">Email</label>
+        <input class="form-control" id="email" value="{{.Login.Email}}" readonly>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="tz">Time zone</label>
+        <input class="form-control" id="tz" value="{{.TZ}}" readonly>
+        <div class="form-text">Taken from your browser each time you visit, so it follows you when you travel.</div>
+      </div>
+      <p class="text-body-secondary">To change your password, ask your administrator to run <code>logctl login passwd {{.Login.Email}}</code>.</p>
+    </form>
+    <h2 class="bar-heading">{{.Login.AccountName}} membership</h2>
+    <p>You can see and change everything in {{.Login.AccountName}}: its logs, groups, saved searches and intake settings.</p>
+    <div class="form-foot"><button class="btn btn-primary" form="profile-form">Update Profile</button></div>
+  </div>
+</div>
+{{end}}

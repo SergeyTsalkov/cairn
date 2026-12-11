@@ -30,6 +30,10 @@ behind_cloudflare = false
 # health checks. Without Cloudflare mode, a non-empty list means only these
 # may connect.
 allowed_ips = []
+# The hostname or IP systems send syslog to, shown in setup instructions.
+# Leave empty to use the host the webapp is reached at; set it when that
+# differs, e.g. behind Cloudflare, which doesn't carry syslog.
+receiver_host = ""
 
 [receiver]
 # Address intakes listen on: "0.0.0.0" for all IPv4 interfaces, "::" for

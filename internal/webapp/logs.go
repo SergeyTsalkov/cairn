@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -73,22 +74,64 @@ type msgPart struct {
 	Text, URL string
 }
 
-// ipRe finds IPv4 addresses, which the stream links to searches like Papertrail did.
-var ipRe = regexp.MustCompile(`\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b`)
+// Click-to-search: parts of messages that become links to searches for
+// them, as Papertrail did. Which kinds is a per-login preference.
+var (
+	ipPat    = `\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b`
+	emailPat = `[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`
+	uuidPat  = `\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`
+	urlPat   = `\bhttps?://[^\s"'<>]+`
+)
 
-func messageParts(msg string, search func(string) string) []msgPart {
+// linkRes caches one combined regexp per combination of preferences.
+var linkRes sync.Map // accounts.Prefs (link fields only) → *regexp.Regexp
+
+func linkRe(p accounts.Prefs) *regexp.Regexp {
+	key := accounts.Prefs{LinkIPs: p.LinkIPs, LinkEmails: p.LinkEmails, LinkUUIDs: p.LinkUUIDs, LinkURLs: p.LinkURLs}
+	if re, ok := linkRes.Load(key); ok {
+		return re.(*regexp.Regexp)
+	}
+	// Longest kinds first: a URL can contain an address or an email.
+	var alts []string
+	for _, k := range []struct {
+		on  bool
+		pat string
+	}{{p.LinkURLs, urlPat}, {p.LinkEmails, emailPat}, {p.LinkUUIDs, uuidPat}, {p.LinkIPs, ipPat}} {
+		if k.on {
+			alts = append(alts, "(?:"+k.pat+")")
+		}
+	}
+	var re *regexp.Regexp
+	if len(alts) > 0 {
+		re = regexp.MustCompile(strings.Join(alts, "|"))
+	}
+	linkRes.Store(key, re)
+	return re
+}
+
+// messageParts splits a message into plain text and links to searches.
+func messageParts(msg string, prefs accounts.Prefs, search func(string) string) []msgPart {
+	re := linkRe(prefs)
+	if re == nil {
+		return []msgPart{{Text: msg}}
+	}
 	var parts []msgPart
 	last := 0
-	for _, m := range ipRe.FindAllStringIndex(msg, -1) {
-		// Skip version-like strings: an address followed by another ".digit".
-		if m[1] < len(msg)-1 && msg[m[1]] == '.' && msg[m[1]+1] >= '0' && msg[m[1]+1] <= '9' {
+	for _, m := range re.FindAllStringIndex(msg, -1) {
+		text := msg[m[0]:m[1]]
+		if strings.Contains(text, "://") {
+			// Leave trailing punctuation out of a URL, as in "see http://x/y."
+			trimmed := strings.TrimRight(text, ".,;:!?)]}")
+			m[1] -= len(text) - len(trimmed)
+			text = trimmed
+		} else if m[1] < len(msg)-1 && msg[m[1]] == '.' && msg[m[1]+1] >= '0' && msg[m[1]+1] <= '9' {
+			// Skip version-like strings: an address followed by another ".digit".
 			continue
 		}
 		if m[0] > last {
 			parts = append(parts, msgPart{Text: msg[last:m[0]]})
 		}
-		ip := msg[m[0]:m[1]]
-		parts = append(parts, msgPart{Text: ip, URL: search(ip)})
+		parts = append(parts, msgPart{Text: text, URL: search(text)})
 		last = m[1]
 	}
 	if last < len(msg) {
@@ -199,7 +242,7 @@ func (s *Server) logs(c fiber.Ctx) error {
 	for i, e := range page.Events {
 		ordered[len(ordered)-1-i] = e
 	}
-	views := eventViews(ordered, loc, p)
+	views := eventViews(ordered, loc, p, loginOf(c).Prefs)
 
 	// The picker keeps the time settings and drops paging.
 	keep := logParams{Q: p.Q, Range: p.Range, Until: p.Until}
@@ -227,23 +270,24 @@ func (s *Server) logs(c fiber.Ctx) error {
 		title = p.Q + " · " + pickLabel
 	}
 	data := fiber.Map{
-		"Title":       title,
-		"SearchError": searchError,
-		"Nav":         "logs",
-		"Params":      p,
-		"Range":       rng,
-		"Ranges":      timeRanges,
-		"PickAll":     pickAll,
-		"PickGroups":  pickGroups,
-		"PickSystems": pickSystems,
-		"PickLabel":   pickLabel,
-		"Events":      views,
-		"Problems":    problems,
-		"Paged":       before != nil || after != nil,
-		"UntilLabel":  "",
-		"LatestURL":   logParams{System: p.System, Group: p.Group, Q: p.Q, Range: p.Range}.url(),
-		"ClearURL":    logParams{System: p.System, Group: p.Group, Q: p.Q}.url(),
-		"ClearQURL":   logParams{System: p.System, Group: p.Group, Range: p.Range, Until: p.Until}.url(),
+		"Title":         title,
+		"SearchError":   searchError,
+		"Nav":           "logs",
+		"Params":        p,
+		"Range":         rng,
+		"Ranges":        timeRanges,
+		"PickAll":       pickAll,
+		"PickGroups":    pickGroups,
+		"PickSystems":   pickSystems,
+		"PickLabel":     pickLabel,
+		"Events":        views,
+		"Problems":      problems,
+		"Paged":         before != nil || after != nil,
+		"UntilLabel":    "",
+		"LatestURL":     logParams{System: p.System, Group: p.Group, Q: p.Q, Range: p.Range}.url(),
+		"SaveSearchURL": saveSearchURL(p),
+		"ClearURL":      logParams{System: p.System, Group: p.Group, Q: p.Q}.url(),
+		"ClearQURL":     logParams{System: p.System, Group: p.Group, Range: p.Range, Until: p.Until}.url(),
 	}
 	if p.Until != "" {
 		data["UntilLabel"] = f.To.In(loc).Format("Jan 2, 2006 15:04")
@@ -316,7 +360,7 @@ func (s *Server) viewFilter(ctx context.Context, accountID int64, p logParams) (
 }
 
 // eventViews prepares events for the stream template, in the order given.
-func eventViews(evs []events.Event, loc *time.Location, p logParams) []eventView {
+func eventViews(evs []events.Event, loc *time.Location, p logParams, prefs accounts.Prefs) []eventView {
 	// Links that start a new search keep the systems and time, and drop paging.
 	searchFor := func(q string) string {
 		return logParams{System: p.System, Group: p.Group, Q: q, Range: p.Range, Until: p.Until}.url()
@@ -331,7 +375,7 @@ func eventViews(evs []events.Event, loc *time.Location, p logParams) []eventView
 			SevName:   events.SeverityName(e.Severity),
 			FacName:   events.FacilityName(e.Facility),
 			SystemURL: logParams{System: e.System, Q: p.Q, Range: p.Range, Until: p.Until}.url(),
-			Parts:     messageParts(e.Message, searchFor),
+			Parts:     messageParts(e.Message, prefs, searchFor),
 			ContextURL: logParams{System: e.System, Range: "1h",
 				Until: e.ReceivedAt.Add(30 * time.Minute).In(loc).Format(untilLayout)}.url(),
 		}
@@ -368,4 +412,30 @@ func (s *Server) systemAndGroupNames(c fiber.Ctx, accountID int64) ([]string, []
 	}
 	groups, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	return systems, groups, err
+}
+
+// saveSearchURL opens the saved search form with the viewer's search and
+// group. A single system becomes part of the query, since saved searches
+// belong to groups.
+func saveSearchURL(p logParams) string {
+	q := p.Q
+	if p.System != "" {
+		host := "host:" + quoteTerm(p.System)
+		if q == "" {
+			q = host
+		} else {
+			q = host + " (" + q + ")"
+		}
+	}
+	v := url.Values{}
+	if q != "" {
+		v.Set("q", q)
+	}
+	if p.Group != "" {
+		v.Set("groupname", p.Group)
+	}
+	if len(v) == 0 {
+		return "/searches/new"
+	}
+	return "/searches/new?" + v.Encode()
 }

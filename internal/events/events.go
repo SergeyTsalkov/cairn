@@ -101,7 +101,25 @@ func (s *Store) where(ctx context.Context, f Filter, args *[]any) (string, error
 		conds = append(conds, "e.system_id = "+arg(f.SystemID))
 	}
 	if f.GroupID != 0 {
-		conds = append(conds, "e.system_id IN (SELECT system_id FROM group_system WHERE group_id = "+arg(f.GroupID)+")")
+		// Look the members up first, as for host: terms, so the planner sees
+		// the actual systems.
+		rows, err := s.db.Query(ctx, `SELECT system_id FROM group_members WHERE account_id = $1 AND group_id = $2 ORDER BY 1`,
+			f.AccountID, f.GroupID)
+		if err != nil {
+			return "", err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return "", err
+		}
+		switch len(ids) {
+		case 0:
+			conds = append(conds, "false")
+		case 1:
+			conds = append(conds, "e.system_id = "+arg(ids[0]))
+		default:
+			conds = append(conds, "e.system_id = ANY("+arg(ids)+")")
+		}
 	}
 	if f.Search != nil {
 		hosts := func(pattern string) ([]int64, error) {

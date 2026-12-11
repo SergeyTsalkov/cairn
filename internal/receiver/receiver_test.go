@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/logwatcher/logserver/internal/events"
+	"github.com/logwatcher/logserver/internal/intakes"
 	"github.com/logwatcher/logserver/internal/testdb"
 )
 
@@ -225,10 +226,113 @@ func TestShutdownFlushes(t *testing.T) {
 	}
 }
 
-func TestNoIntakes(t *testing.T) {
+// With no intakes the receiver starts anyway and waits for one; intakes added,
+// changed and removed later take effect without a restart.
+func TestReload(t *testing.T) {
 	pool := testdb.New(t)
-	if err := New(pool, Options{}).Start(context.Background()); err == nil {
-		t.Fatal("Start with no intakes should fail")
+	ctx := context.Background()
+	mustExec(t, pool, `INSERT INTO accounts (name) VALUES ('Acme')`)
+	_, stop := start(t, pool, 20*time.Millisecond)
+	defer stop()
+	st := intakes.NewStore(pool)
+
+	// waitFor polls until cond holds.
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+			if cond() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	count := func(msg string) int {
+		var n int
+		pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE message LIKE $1`, msg).Scan(&n)
+		return n
+	}
+	dialable := func(port int) bool {
+		c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	}
+
+	// Added: listens within moments (the notification), no restart.
+	port := freePort(t, "tcp")
+	in, err := st.Create(ctx, intakes.NewIntake{AccountName: "Acme", Name: "new", Listen: fmt.Sprintf("tcp/%d", port), AutoAdd: true, KeepMonths: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the new intake to listen", func() bool { return dialable(port) })
+	sendTCP(t, port, "<13>Dec  1 08:00:00 web-01 app: hello\n")
+	waitFor("the first event", func() bool { return count("hello") == 1 })
+
+	// Log filters: substring and regex, matched against "host program: message".
+	if err := st.SetFilters(ctx, in.AccountID, in.ID, []intakes.Filter{
+		{Pattern: "noise", Active: true},
+		{Pattern: `^\S+ CRON: `, Regex: true, Active: true},
+		{Pattern: "kept", Active: false}, // inactive: ignored
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // let the reload happen
+	sendTCP(t, port, "<13>Dec  1 08:00:01 web-01 app: some noise here\n"+
+		"<13>Dec  1 08:00:02 web-01 CRON: (root) CMD (run-parts)\n"+
+		"<13>Dec  1 08:00:03 web-01 cronlike: CRON: not at the start, kept\n"+
+		"<13>Dec  1 08:00:04 web-01 app: after filters\n")
+	waitFor("the unfiltered events", func() bool { return count("after filters") == 1 })
+	if n := count("%noise%") + count("%run-parts%"); n != 0 {
+		t.Errorf("%d filtered events were stored", n)
+	}
+	if count("%kept") != 1 {
+		t.Error("an event matching only an inactive filter (or a regex not at the start) was dropped")
+	}
+
+	// Settings: turning auto-add off drops unknown systems from now on.
+	if err := st.Update(ctx, in.AccountID, in.ID, intakes.Settings{Name: "renamed", AutoAdd: false, KeepMonths: 6}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	sendTCP(t, port, "<13>Dec  1 08:00:05 stranger app: unknown host\n<13>Dec  1 08:00:06 web-01 app: known host\n")
+	waitFor("the known host's event", func() bool { return count("known host") == 1 })
+	if count("unknown host") != 0 {
+		t.Error("auto-add off, but an unknown system's event was stored")
+	}
+	var keep int
+	pool.QueryRow(ctx, `SELECT keep_months FROM syslog_events WHERE message = 'known host'`).Scan(&keep)
+	if keep != 6 {
+		t.Errorf("event stored with keep_months %d, want the new 6", keep)
+	}
+
+	// Removed: stops listening.
+	if err := st.Delete(ctx, in.Listen()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the removed intake to stop listening", func() bool { return !dialable(port) })
+}
+
+// Without a notification (e.g. one missed while disconnected), the periodic
+// reload still picks changes up.
+func TestReloadWithoutNotification(t *testing.T) {
+	old := reloadEvery
+	reloadEvery = 200 * time.Millisecond
+	defer func() { reloadEvery = old }()
+	pool := testdb.New(t)
+	mustExec(t, pool, `INSERT INTO accounts (name) VALUES ('Acme')`)
+	_, stop := start(t, pool, 20*time.Millisecond)
+	defer stop()
+	port := freePort(t, "tcp")
+	mustExec(t, pool, `INSERT INTO intakes (account_id, name, protocol, port) SELECT id, 'quiet', 'tcp', $1 FROM accounts`, port)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("intake added without a notification never started listening")
+		}
 	}
 }
 

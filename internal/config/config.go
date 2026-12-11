@@ -58,6 +58,10 @@ type Webapp struct {
 	// When both are set the webapp serves HTTPS; otherwise plain HTTP.
 	TLSCert string `toml:"tls_cert"`
 	TLSKey  string `toml:"tls_key"`
+	// ReceiverHost is the hostname or IP systems send syslog to, shown on the
+	// Add Systems and intake pages. Empty: the host the webapp was reached at
+	// (often right, but not behind Cloudflare, which doesn't pass syslog).
+	ReceiverHost string `toml:"receiver_host"`
 	// BehindCloudflare refuses connections from anything but Cloudflare's IPs
 	// (plus AllowedIPs), and takes the client IP from CF-Connecting-IP.
 	BehindCloudflare bool `toml:"behind_cloudflare"`
