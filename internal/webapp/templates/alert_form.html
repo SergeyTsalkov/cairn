@@ -1,0 +1,151 @@
+{{define "actions"}}<a class="btn btn-outline-secondary" href="/alerts"><i class="bi bi-arrow-left-circle"></i> Back to Alerts</a>{{end}}
+
+{{define "content"}}
+<div class="panel form-panel">
+  {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+  {{with .Test}}
+  <div class="test-result alert {{if .Err}}alert-danger{{else}}alert-success{{end}}">
+    <div class="fw-semibold">{{if .Err}}Test failed: {{.Err}}{{else}}Test sent. The webhook answered {{.Status}}.{{end}}</div>
+    {{if gt .Posts 1}}<div class="small">With these matches a real check would send {{.Posts}} messages; the test sent the first.</div>{{end}}
+    <div class="small mt-2 mb-1">Sent as <code>{{.ContentType}}</code>:</div>
+    <pre class="code mb-2">{{.Request}}</pre>
+    {{with .Response}}<div class="small mb-1">Answer:</div><pre class="code mb-0">{{.}}</pre>{{end}}
+  </div>
+  {{end}}
+  <form method="post" action="{{.Action}}" id="alert-form">
+    {{if .Alert.ID}}
+    <div class="search-box mb-4">
+      <div><span class="label">Name:</span> <a href="{{.SearchURL}}">{{.Alert.SearchName}}</a> <a href="{{.SearchURL}}" title="Edit the saved search"><i class="bi bi-pencil-square"></i></a>
+        <span class="text-body-secondary ms-2">in {{.Alert.Where}}</span></div>
+      <div><span class="label">Query:</span> <code>{{.Alert.Query}}</code></div>
+    </div>
+    {{else}}
+    <div class="mb-4">
+      <label class="form-label fw-semibold" for="search">Saved search</label>
+      <select class="form-select" id="search" name="search" required>
+        <option value="">Choose a saved search…</option>
+        {{range .Searches}}<option value="{{.ID}}"{{if eq .ID $.Alert.SearchID}} selected{{end}}>{{.Name}} — in {{if .GroupName}}{{.GroupName}}{{else}}All Systems{{end}} — {{.Query}}</option>{{end}}
+      </select>
+      <div class="form-text">The alert counts new events matching this search. Make a new one with Save Search in the <a href="/logs">event viewer</a>.</div>
+    </div>
+    {{end}}
+
+    <div class="bar-heading">Alert Conditions</div>
+    <div class="mb-3 px-1">
+      <div class="form-label fw-semibold">Frequency</div>
+      <div class="choice-row">
+        {{range .Frequencies}}
+        <label class="choice"><input class="form-check-input" type="radio" name="every" value="{{.}}"{{if eq . $.Alert.EveryMinutes}} checked{{end}}>
+          {{if eq . 1}}1 minute{{else if eq . 10}}10 minutes{{else if eq . 60}}1 hour{{else}}1 day{{end}}</label>
+        {{end}}
+      </div>
+      {{with .NextCheck}}<div class="form-text">Next check: {{.}} (approximately)</div>{{end}}
+      {{if and .Alert.ID (not .Alert.Active)}}<div class="form-text text-warning-emphasis">Deactivated: not being checked.</div>{{end}}
+    </div>
+    <div class="mb-3 px-1">
+      <div class="form-label fw-semibold">Trigger when</div>
+      <div class="form-check d-flex align-items-center gap-2 mb-2 threshold-row">
+        <input class="form-check-input" type="radio" name="trigger" id="t-atleast" value="at_least"{{if ne .Alert.Trigger "none"}} checked{{end}}>
+        <label class="form-check-label" for="t-atleast">at least</label>
+        <input class="form-control form-control-sm threshold" type="number" min="1" max="1000000" name="threshold" value="{{.Alert.Threshold}}" aria-label="Number of matches">
+        <label class="form-check-label" for="t-atleast">new events match</label>
+      </div>
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="trigger" id="t-none" value="none"{{if eq .Alert.Trigger "none"}} checked{{end}}>
+        <label class="form-check-label" for="t-none">no new events match</label>
+        <div class="form-text">For noticing when something stops, like a nightly backup that didn't log, or a system that went quiet.</div>
+      </div>
+    </div>
+    <div class="mb-3 px-1">
+      <label class="form-label fw-semibold" for="timezone">Send events with timestamps in</label>
+      <input class="form-control tz-input" id="timezone" name="timezone" list="zones" value="{{.Alert.Timezone}}" required>
+      <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
+      <div class="form-text">Any timezone name, like America/Chicago or UTC.</div>
+    </div>
+
+    <div class="bar-heading">Webhook</div>
+    <div class="mb-3 px-1">
+      <label class="form-label fw-semibold" for="url">Webhook URL</label>
+      <input class="form-control" type="url" id="url" name="url" value="{{.Alert.URL}}" placeholder="https://hooks.slack.com/services/…" required>
+      <div class="form-text">For Slack, add an <b>Incoming Webhook</b> to a channel and paste its URL. Anything else receives a JSON post, described below.</div>
+    </div>
+    <div class="form-check mb-3 mx-1">
+      <input class="form-check-input" type="checkbox" id="hide_messages" name="hide_messages" value="1"{{if .Alert.HideMessages}} checked{{end}}>
+      <label class="form-check-label" for="hide_messages">Don't display messages</label>
+      <div class="form-text">Send only the number of matches, without the log messages.</div>
+    </div>
+    <details class="mx-1 mb-3 customize"{{if .Alert.Customized}} open{{end}}>
+      <summary>Customize the request <span class="text-body-secondary">(optional)</span></summary>
+      <div class="customize-body">
+        <label class="form-label fw-semibold" for="body">Body</label>
+        <textarea class="form-control font-monospace" id="body" name="body" rows="4" placeholder='Leave empty to send the standard JSON. For example: {"channel": "ops", "text": "New SSH login: {{"{{"}}message{{"}}"}}"}'>{{.Alert.Body}}</textarea>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+          <span class="fw-semibold">Format:</span>
+          {{range $f := list "json" "form" "text"}}
+          <div class="form-check form-check-inline m-0">
+            <input class="form-check-input" type="radio" name="body_format" id="fmt-{{$f}}" value="{{$f}}"{{if or (eq $f $.Alert.BodyFormat) (and (eq $f "json") (not $.Alert.BodyFormat))}} checked{{end}}>
+            <label class="form-check-label" for="fmt-{{$f}}">{{if eq $f "json"}}JSON{{else if eq $f "form"}}Form fields{{else}}Plain text{{end}}</label>
+          </div>
+          {{end}}
+        </div>
+        <div class="form-text">Placeholders are filled in and escaped to suit the format: inside a JSON string, write <code>"text": "{{"{{"}}message{{"}}"}}"</code> and quotes or line breaks in the message won't break it. Form fields look like <code>chat_id=42&amp;text={{"{{"}}message{{"}}"}}</code>.</div>
+        <div class="placeholders mt-2">
+          <div><span class="text-body-secondary">For the check:</span> {{range .CheckPlaceholders}}<code>{{"{{"}}{{.}}{{"}}"}}</code> {{end}}</div>
+          <div><span class="text-body-secondary">For a match:</span> {{range .MatchPlaceholders}}<code>{{"{{"}}{{.}}{{"}}"}}</code> {{end}}</div>
+          <div class="form-text mt-1"><code>{{"{{"}}text{{"}}"}}</code> is a one-line summary, like “SSH logins in Web: 3 new matches since Dec 11 10:00 CST.” <code>{{"{{"}}messages{{"}}"}}</code> is every match as a line, as the viewer shows it. The “for a match” placeholders describe the match being posted, or the newest match when posting once per check.</div>
+        </div>
+
+        <label class="form-label fw-semibold mt-3" for="headers">Headers <span class="fw-normal text-body-secondary">(one per line)</span></label>
+        <textarea class="form-control font-monospace" id="headers" name="headers" rows="2" placeholder="Authorization: Bearer abc123">{{.Alert.Headers}}</textarea>
+        <div class="form-text">For an API key or token the service asks for. They're stored as they are, like the webhook URL.</div>
+
+        <div class="form-check mt-3">
+          <input class="form-check-input" type="checkbox" id="per_match" name="per_match" value="1"{{if .Alert.PerMatch}} checked{{end}}>
+          <label class="form-check-label" for="per_match">Send each match as its own message</label>
+          <div class="form-text">Up to 10 per check, oldest first. If there are more, a last message stands in for the rest, with <code>{{"{{"}}message{{"}}"}}</code> saying “…and 5 more matches”.</div>
+        </div>
+      </div>
+    </details>
+    <details class="mx-1 mb-2 payload-ref">
+      <summary>What's sent</summary>
+      <p class="mt-2 mb-2">Unless you customize it above, a <code>POST</code> with a JSON body. <code>text</code> is a ready-made message, which Slack shows; the other fields are for programs. Up to 20 matching events are included, oldest first, with <code>more</code> counting the rest. Any 2xx answer counts as delivered; otherwise the same events are tried again at the next check.</p>
+      <pre class="code">{
+  "text": "*SSH failures* in Web: 3 new matches since Dec 11 10:00 CST. …",
+  "alert": {"id": 7, "search": "SSH failures", "query": "\"failed password\"", "group": "Web",
+            "every": "10 minutes", "trigger": "at least 1 new match"},
+  "count": 3, "from": "2026-12-11T10:00:00-06:00", "to": "2026-12-11T10:10:00-06:00",
+  "events": [{"id": 1234, "received_at": "2026-12-11T10:03:12-06:00", "system": "web-01",
+              "program": "sshd", "source_ip": "10.0.0.7", "facility": "auth",
+              "severity": "info", "message": "Failed password for root from 203.0.113.9"}],
+  "more": 2,
+  "url": "https://logs.example.com/logs?group=Web&amp;q=…"
+}</pre>
+      <p class="mb-0">Send Test posts the same, with <code>"test": true</code> and matches from the last hour.</p>
+    </details>
+
+    {{if .Alert.ID}}
+    <div class="bar-heading">Delivery</div>
+    <dl class="facts px-1">
+      <dt>Last sent</dt><dd>{{with .LastSent}}{{.}}{{else}}Not yet{{end}}</dd>
+      {{with .Alert.LastError}}<dt>Problem</dt><dd class="text-danger">{{.}}{{if gt $.Alert.Failures 1}} ({{$.Alert.Failures}} checks in a row){{end}}</dd>{{end}}
+    </dl>
+    {{end}}
+  </form>
+
+  {{if .Alert.ID}}
+  <form method="post" action="{{.Action}}/test" id="test-form"></form>
+  <form method="post" action="{{.Action}}/active" id="active-form"><input type="hidden" name="active" value="{{if .Alert.Active}}0{{else}}1{{end}}"></form>
+  <form method="post" action="{{.Action}}/delete" id="delete-form" data-confirm="Delete the alert for “{{.Alert.SearchName}}”? The saved search stays."></form>
+  {{end}}
+  <div class="form-foot">
+    <button class="btn btn-primary" form="alert-form">{{if .Alert.ID}}Save Changes{{else}}Create Alert{{end}}</button>
+    {{if .Alert.ID}}
+    <div class="ms-auto d-flex gap-2 flex-wrap">
+      <button class="btn btn-outline-secondary" form="test-form">Send Test Data</button>
+      <button class="btn btn-outline-secondary" form="active-form">{{if .Alert.Active}}Deactivate{{else}}Activate{{end}}</button>
+      <button class="btn btn-danger" form="delete-form">Delete</button>
+    </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

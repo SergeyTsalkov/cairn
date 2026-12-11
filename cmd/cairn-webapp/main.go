@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"cairn/internal/alerts"
 	"cairn/internal/config"
 	"cairn/internal/db"
 	"cairn/internal/migrations"
@@ -55,7 +56,12 @@ func main() {
 		log.Fatalf("database has %d pending migration(s); run `cairnctl migrate up` first", pending)
 	}
 
+	runner := alerts.NewRunner(pool)
+	runner.PublicURL = w.PublicURL
+	go runner.Run(ctx)
+
 	app, err := webapp.New(pool, webapp.Options{
+		Alerts:          runner,
 		SessionKey:      key,
 		SessionDuration: w.SessionDuration(),
 		SecureCookies:   w.SecureCookies(),

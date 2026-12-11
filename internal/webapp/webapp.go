@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cairn/internal/accounts"
+	"cairn/internal/alerts"
 	"cairn/internal/groups"
 	"cairn/internal/intakes"
 	"cairn/internal/searches"
@@ -44,6 +45,8 @@ type Options struct {
 	// ReceiverHost is the address senders should send syslog to, shown on the
 	// Add Systems and intake pages. Empty: the host the page was requested from.
 	ReceiverHost string
+	// Alerts sends alert test posts. Nil: one is made, without links.
+	Alerts *alerts.Runner
 	// IntakePortLo and IntakePortHi bound the ports new intakes get.
 	IntakePortLo, IntakePortHi int
 	// Context ends live views and their database listener when it's done; cancel
@@ -56,6 +59,8 @@ type Server struct {
 	accounts *accounts.Store
 	groups   *groups.Store
 	searches *searches.Store
+	alerts   *alerts.Store
+	runner   *alerts.Runner
 	intakes  *intakes.Store
 	codec    *session.Codec
 	opts     Options
@@ -82,12 +87,17 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 		accounts: accounts.NewStore(db),
 		groups:   groups.NewStore(db),
 		searches: searches.NewStore(db),
+		alerts:   alerts.NewStore(db),
+		runner:   opts.Alerts,
 		intakes:  intakes.NewStore(db),
 		codec:    codec,
 		opts:     opts,
 		pages:    pages,
 		ctx:      ctx,
 		hub:      newHub(db),
+	}
+	if s.runner == nil {
+		s.runner = alerts.NewRunner(db)
 	}
 	go s.hub.run(ctx)
 
@@ -146,6 +156,15 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/searches/:id", in, s.saveSearch)
 	app.Post("/searches/:id/delete", in, s.deleteSearch)
 
+	app.Get("/alerts", in, s.alertList)
+	app.Get("/alerts/new", in, s.alertForm)
+	app.Post("/alerts", in, s.saveAlert)
+	app.Get("/alerts/:id", in, s.alertForm)
+	app.Post("/alerts/:id", in, s.saveAlert)
+	app.Post("/alerts/:id/test", in, s.testAlert)
+	app.Post("/alerts/:id/active", in, s.setAlertActive)
+	app.Post("/alerts/:id/delete", in, s.deleteAlert)
+
 	app.Get("/settings", in, func(c fiber.Ctx) error { return c.Redirect().To("/settings/profile") })
 	app.Get("/settings/profile", in, s.profile)
 	app.Post("/settings/profile", in, s.saveProfile)
@@ -168,6 +187,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 	layout, err := template.New("layout.html").Funcs(template.FuncMap{
 		"lower": strings.ToLower,
 		"add":   func(a, b int) int { return a + b },
+		"list":  func(v ...string) []string { return v },
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err

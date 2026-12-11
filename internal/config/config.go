@@ -67,6 +67,10 @@ type Webapp struct {
 	// IntakePorts is the range new intakes made in the web app get their port
 	// from, e.g. "15514-15999". Open it in the firewall once. Default 15514-15999.
 	IntakePorts string `toml:"intake_ports"`
+	// PublicURL is the address people reach the webapp at, e.g.
+	// "https://logs.example.com". Alert posts link to the matching events
+	// with it; empty, they carry no link.
+	PublicURL string `toml:"public_url"`
 	// BehindCloudflare refuses connections from anything but Cloudflare's IPs
 	// (plus AllowedIPs), and takes the client IP from CF-Connecting-IP.
 	BehindCloudflare bool `toml:"behind_cloudflare"`
@@ -128,6 +132,12 @@ func Parse(b []byte, name string) (*Config, error) {
 	}
 	if (w.TLSCert == "") != (w.TLSKey == "") {
 		return nil, fmt.Errorf("%s: webapp.tls_cert and webapp.tls_key must be set together", name)
+	}
+	if w.PublicURL != "" {
+		u, err := url.Parse(w.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("%s: webapp.public_url must be a full URL like https://logs.example.com, got %q", name, w.PublicURL)
+		}
 	}
 	if w.IntakePorts == "" {
 		w.IntakePorts = "15514-15999"

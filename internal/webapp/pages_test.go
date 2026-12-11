@@ -3,7 +3,9 @@ package webapp
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -507,5 +509,167 @@ func TestNoTimezoneFooter(t *testing.T) {
 		if _, body := h.get(p, acme); strings.Contains(body, "Times shown in") {
 			t.Errorf("%s still has the timezone footer", p)
 		}
+	}
+}
+
+func TestAlertPages(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	web := q(`SELECT id FROM groups WHERE name = 'web'`)
+	search := q(`INSERT INTO saved_searches (account_id, group_id, name, query) SELECT account_id, id, 'Numbers', 'message number' FROM groups WHERE id = $1 RETURNING id`, web)
+	theirs := q(`INSERT INTO saved_searches (account_id, name, query) SELECT id, 'Theirs', 'x' FROM accounts WHERE name = 'Globex' RETURNING id`)
+
+	var posts []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		posts = append(posts, string(b))
+		if strings.Contains(r.URL.Path, "broken") {
+			http.Error(w, "nope", http.StatusForbidden)
+		}
+	}))
+	defer hook.Close()
+
+	for _, p := range []string{"/alerts", "/alerts/new", "/alerts/1"} {
+		if resp, _ := h.get(p, ""); resp.StatusCode != http.StatusSeeOther {
+			t.Errorf("GET %s logged out: %d", p, resp.StatusCode)
+		}
+	}
+	for _, p := range []string{"/alerts", "/alerts/1", "/alerts/1/test", "/alerts/1/active", "/alerts/1/delete"} {
+		if resp, _ := h.postForm(p, nil, ""); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("POST %s logged out: %d", p, resp.StatusCode)
+		}
+	}
+
+	_, body := h.get("/alerts", acme)
+	if !strings.Contains(body, `href="/alerts"`) || !strings.Contains(body, "Create an alert") {
+		t.Error("empty alerts page wrong")
+	}
+	_, body = h.get(fmt.Sprintf("/alerts/new?search=%d", search), acme)
+	if !strings.Contains(body, fmt.Sprintf(`<option value="%d" selected>Numbers`, search)) || strings.Contains(body, "Theirs") {
+		t.Error("new alert form doesn't preselect the search, or shows another account's")
+	}
+
+	form := url.Values{"search": {id(search)}, "every": {"10"}, "trigger": {"at_least"}, "threshold": {"3"},
+		"timezone": {"America/Chicago"}, "url": {hook.URL + "/ok"}}
+	for name, mod := range map[string]func(url.Values){
+		"bad url":        func(v url.Values) { v.Set("url", "not a url") },
+		"bad timezone":   func(v url.Values) { v.Set("timezone", "Nowhere/Special") },
+		"bad frequency":  func(v url.Values) { v.Set("every", "7") },
+		"other's search": func(v url.Values) { v.Set("search", id(theirs)) },
+		"no search":      func(v url.Values) { v.Del("search") },
+		"threshold 0":    func(v url.Values) { v.Set("threshold", "0") },
+	} {
+		v := url.Values{}
+		for k, vs := range form {
+			v[k] = append([]string(nil), vs...)
+		}
+		mod(v)
+		if resp, body := h.postForm("/alerts", v, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "alert-danger") {
+			t.Errorf("%s: %d", name, resp.StatusCode)
+		}
+	}
+	resp, body := h.postForm("/alerts", form, acme)
+	wantRedirect(t, resp, body, "/alerts?note=")
+	alert := q(`SELECT id FROM alerts WHERE search_id = $1 AND every_minutes = 10 AND threshold = 3 AND timezone = 'America/Chicago'`, search)
+	if alert == 0 {
+		t.Fatal("alert not created as entered")
+	}
+	page := "/alerts/" + id(alert)
+
+	_, body = h.get("/alerts", acme)
+	for _, want := range []string{">Numbers<", "in web", "every 10 minutes", "at least 3 new matches", "Hasn&#39;t fired yet", `href="` + page + `"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("alerts list lacks %q", want)
+		}
+	}
+	if _, body = h.get("/alerts?filter=nomatch", acme); strings.Contains(body, ">Numbers<") {
+		t.Error("filter doesn't filter")
+	}
+	_, body = h.get(page, acme)
+	if !strings.Contains(body, "<code>message number</code>") || !strings.Contains(body, "Next check:") || !strings.Contains(body, "Send Test Data") {
+		t.Error("edit page wrong")
+	}
+	_, body = h.get(fmt.Sprintf("/searches/%d/edit", search), acme)
+	if !strings.Contains(body, `href="`+page+`"`) || !strings.Contains(body, "Its 1 alert will be deleted too.") {
+		t.Error("saved search page doesn't show its alert")
+	}
+
+	// Send Test posts recent matches and shows what went; a refusing
+	// webhook shows why.
+	resp, body = h.postForm(page+"/test", nil, acme)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Test sent. The webhook answered 200 OK.") ||
+		!strings.Contains(body, "Sent as <code>application/json</code>") {
+		t.Errorf("test result page: %d", resp.StatusCode)
+	}
+	if len(posts) != 1 || !strings.Contains(posts[0], `"test":true`) || !strings.Contains(posts[0], "message number") {
+		t.Fatalf("test post: %v", posts)
+	}
+	q(`UPDATE alerts SET url = $1 WHERE id = $2`, hook.URL+"/broken", alert)
+	if _, body = h.postForm(page+"/test", nil, acme); !strings.Contains(body, "Test failed: the webhook answered 403 Forbidden: nope") {
+		t.Error("test failure not shown")
+	}
+
+	// A custom request: saved, a typo refused, and the test shows the body.
+	custom := url.Values{"every": {"10"}, "trigger": {"at_least"}, "threshold": {"1"}, "timezone": {"UTC"}, "url": {hook.URL},
+		"body": {`{"text": "HEY GUYS! {{message}}"}`}, "body_format": {"json"}, "headers": {"X-Api-Key: k1"}, "per_match": {"1"}}
+	resp, body = h.postForm(page, custom, acme)
+	wantRedirect(t, resp, body, "/alerts")
+	if q(`SELECT count(*) FROM alerts WHERE id = $1 AND body LIKE '%HEY GUYS%' AND headers = 'X-Api-Key: k1' AND per_match`, alert) != 1 {
+		t.Error("custom request not saved")
+	}
+	_, body = h.get(page, acme)
+	if !strings.Contains(body, `<details class="mx-1 mb-3 customize" open>`) || !strings.Contains(body, "HEY GUYS! {{message}}") {
+		t.Error("customized alert doesn't open the section")
+	}
+	posts = nil
+	if _, body = h.postForm(page+"/test", nil, acme); !strings.Contains(body, "HEY GUYS! message number") {
+		t.Error("test doesn't show the custom body")
+	}
+	typo := url.Values{}
+	for k, v := range custom {
+		typo[k] = v
+	}
+	typo.Set("body", `{"text": "{{mesage}}"}`)
+	if resp, body := h.postForm(page, typo, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Unknown placeholder {{mesage}}") {
+		t.Errorf("typo: %d", resp.StatusCode)
+	}
+
+	// Edit keeps the search; deactivate and reactivate.
+	edit := url.Values{"search": {id(theirs)}, "every": {"1"}, "trigger": {"none"}, "timezone": {"UTC"}, "url": {hook.URL}, "hide_messages": {"1"}}
+	resp, body = h.postForm(page, edit, acme)
+	wantRedirect(t, resp, body, "/alerts")
+	if q(`SELECT count(*) FROM alerts WHERE id = $1 AND search_id = $2 AND every_minutes = 1 AND trigger = 'none' AND hide_messages`, alert, search) != 1 {
+		t.Error("edit not saved, or the search changed")
+	}
+	h.postForm(page+"/active", url.Values{"active": {"0"}}, acme)
+	if q(`SELECT count(*) FROM alerts WHERE id = $1 AND NOT active`, alert) != 1 {
+		t.Error("not deactivated")
+	}
+	if _, body = h.get("/alerts", acme); !strings.Contains(body, "Deactivated") {
+		t.Error("list doesn't show it's deactivated")
+	}
+	h.postForm(page+"/active", url.Values{"active": {"1"}}, acme)
+	if q(`SELECT count(*) FROM alerts WHERE id = $1 AND active AND last_event_id IS NULL`, alert) != 1 {
+		t.Error("not reactivated afresh")
+	}
+
+	// Another account can't see or touch it.
+	for _, p := range []string{page} {
+		if resp, _ := h.get(p, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("Globex GET %s: %d", p, resp.StatusCode)
+		}
+	}
+	for _, p := range []string{page, page + "/test", page + "/active", page + "/delete"} {
+		if resp, _ := h.postForm(p, edit, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("Globex POST %s: %d", p, resp.StatusCode)
+		}
+	}
+	if _, body = h.get("/alerts", globex); strings.Contains(body, "Numbers") {
+		t.Error("Globex sees Acme's alert")
+	}
+
+	resp, body = h.postForm(page+"/delete", nil, acme)
+	wantRedirect(t, resp, body, "/alerts")
+	if q(`SELECT count(*) FROM alerts WHERE id = $1`, alert) != 0 || q(`SELECT count(*) FROM saved_searches WHERE id = $1`, search) != 1 {
+		t.Error("delete removed the wrong things")
 	}
 }

@@ -27,12 +27,24 @@
       <input class="form-check-input" type="checkbox" id="dashboard" name="dashboard" value="1"{{if .Search.OnDashboard}} checked{{end}}>
       <label class="form-check-label" for="dashboard">Show search on Dashboard</label>
     </div>
+    {{if .Search.ID}}
+    <div class="bar-heading">Alerts</div>
+    {{if .Alerts}}
+    <ul class="plain-list mb-2">
+      {{range .Alerts}}<li><a href="{{.URL}}">{{if .Slack}}Slack{{else}}Webhook{{end}}, {{.Every}}, when {{.TriggerText}}</a>
+        <span class="ms-2 small{{if .Problem}} text-danger{{else}} text-body-secondary{{end}}">{{.Status}}</span></li>{{end}}
+    </ul>
+    {{else}}
+    <p class="text-body-secondary mb-2">No alerts for this search.</p>
+    {{end}}
+    <a class="btn btn-sm btn-outline-secondary" href="/alerts/new?search={{.Search.ID}}"><i class="bi bi-bell"></i> Create Alert</a>
+    {{end}}
   </form>
   <div class="form-foot">
     <button class="btn btn-primary" form="search-form">Save Search</button>
     {{if .Search.ID}}
     <a class="btn btn-outline-secondary" href="{{.EventsURL}}">View Events</a>
-    <form method="post" action="/searches/{{.Search.ID}}/delete" data-confirm="Delete the saved search “{{.Search.Name}}”?">
+    <form method="post" action="/searches/{{.Search.ID}}/delete" data-confirm="Delete the saved search “{{.Search.Name}}”?{{with .Alerts}} Its {{len .}} alert{{if gt (len .) 1}}s{{end}} will be deleted too.{{end}}">
       <button class="btn btn-danger">Delete</button>
     </form>
     {{end}}

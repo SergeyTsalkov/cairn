@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"cairn/internal/alerts"
 	"cairn/internal/searches"
 )
 
@@ -52,10 +53,16 @@ func (s *Server) renderSearchForm(c fiber.Ctx, status int, sr searches.Search, p
 	if sr.GroupID != nil {
 		gid = *sr.GroupID
 	}
+	var alertList []alerts.Alert
+	if sr.ID != 0 {
+		if alertList, err = s.alerts.List(c.Context(), loginOf(c).AccountID, sr.ID); err != nil {
+			return err
+		}
+	}
 	return s.render(c, status, "search_form", fiber.Map{
 		"Title": title, "Heading": title, "Nav": "dashboard",
 		"Search": sr, "GroupID": gid, "Groups": names, "Action": action, "Problem": problem,
-		"EventsURL": eventsURL(sr.GroupName, sr.Query),
+		"EventsURL": eventsURL(sr.GroupName, sr.Query), "Alerts": s.alertViews(c, alertList),
 	})
 }
 

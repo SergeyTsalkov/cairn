@@ -310,3 +310,53 @@ func (s *Store) Since(ctx context.Context, f Filter, c Cursor, limit int) (evs [
 	}
 	return evs, true, nil
 }
+
+// lateSlack is how long after arriving an event may be stored and still be
+// seen by Between and NewestID: the receiver buffers events while the
+// database is unreachable and stores them with their arrival times. Events
+// are followed by id; the slack only limits which partitions are read.
+const lateSlack = time.Hour
+
+// Between counts the events matching f with afterID < id <= upTo, received
+// since a little before since, and returns up to limit of them, newest
+// first. Take upTo from NewestID first, so events stored meanwhile are left
+// for next time rather than skipped. f.From and f.To are ignored.
+func (s *Store) Between(ctx context.Context, f Filter, afterID, upTo int64, since time.Time, limit int) (count int, evs []Event, err error) {
+	f.From = since.Add(-lateSlack)
+	f.To = time.Now().Add(time.Hour) // allow for clock differences between hosts
+	var args []any
+	where, err := s.where(ctx, f, &args)
+	if err != nil {
+		return 0, nil, err
+	}
+	args = append(args, afterID, upTo)
+	where += fmt.Sprintf(" AND e.id > $%d AND e.id <= $%d", len(args)-1, len(args))
+	if err := s.db.QueryRow(ctx, "SELECT count(*) FROM syslog_events e WHERE "+where, args...).Scan(&count); err != nil {
+		return 0, nil, err
+	}
+	if count == 0 || limit <= 0 {
+		return count, nil, nil
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(ctx, fmt.Sprintf("%s WHERE %s ORDER BY e.id DESC LIMIT $%d", selectCols, where, len(args)), args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	evs, err = pgx.CollectRows(rows, scanEvent)
+	return count, evs, err
+}
+
+// NewestID returns the highest id of an account's events received since a
+// little before since, or afterID if there are none above it. Checking new
+// events up to it, then carrying on from it, sees every event once.
+func (s *Store) NewestID(ctx context.Context, accountID, afterID int64, since time.Time) (int64, error) {
+	var id *int64
+	err := s.db.QueryRow(ctx, `
+		SELECT max(id) FROM syslog_events
+		 WHERE account_id = $1 AND received_at >= $2 AND received_at < $3 AND id > $4`,
+		accountID, since.Add(-lateSlack), time.Now().Add(time.Hour), afterID).Scan(&id)
+	if err != nil || id == nil {
+		return afterID, err
+	}
+	return *id, nil
+}

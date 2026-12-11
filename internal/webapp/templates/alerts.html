@@ -1,0 +1,40 @@
+{{define "actions"}}{{if .HaveSearches}}<a class="btn btn-primary" href="/alerts/new"><i class="bi bi-plus-circle"></i> New Alert</a>{{end}}{{end}}
+
+{{define "content"}}
+<div class="panel alert-panel">
+  <div class="panel-body">
+    <form method="get" class="d-flex gap-2 mb-3">
+      <input class="form-control" name="filter" value="{{.Filter}}" placeholder="Filter by name…" aria-label="Filter alerts by name">
+      {{if .Filter}}<a class="btn btn-link" href="/alerts">Clear</a>{{end}}
+    </form>
+    {{if .Alerts}}
+    <ul class="alert-list">
+      {{range .Alerts}}
+      <li{{if not .Active}} class="inactive"{{end}}>
+        <a class="alert-row" href="{{.URL}}">
+          <span class="alert-icon{{if .Slack}} slack{{end}}" title="{{if .Slack}}Slack{{else}}Webhook{{end}}"><i class="bi {{if .Slack}}bi-slack{{else}}bi-broadcast{{end}}"></i></span>
+          <span class="alert-main">
+            <span class="alert-name"><span class="link">{{.SearchName}}</span> <span class="text-body-secondary">in {{.Where}}</span></span>
+            <span class="alert-meta">
+              <code class="alert-url">{{.ShortURL}}</code>
+              <span>{{.Every}}</span>
+              <span class="text-body-secondary">· {{.TriggerText}}</span>
+            </span>
+            <span class="alert-status{{if .Problem}} text-danger{{else if not .Active}} text-warning-emphasis{{else}} text-body-secondary{{end}}">{{.Status}}</span>
+          </span>
+          <i class="bi bi-chevron-right ms-auto text-body-secondary"></i>
+        </a>
+      </li>
+      {{end}}
+    </ul>
+    {{else if .Filter}}
+    <p class="text-body-secondary mb-0">No alerts match that filter.</p>
+    {{else}}
+    <div class="info-box">
+      <p>An alert runs a saved search on a schedule and posts to a webhook (such as a Slack incoming webhook) when it finds at least a number of new matches, or when it finds none at all.</p>
+      <p class="mb-0">{{if .HaveSearches}}<a href="/alerts/new">Create an alert</a> for one of your saved searches.{{else}}Alerts are made from saved searches, and there aren't any yet. Search in the <a href="/logs">event viewer</a>, then click Save Search.{{end}}</p>
+    </div>
+    {{end}}
+  </div>
+</div>
+{{end}}

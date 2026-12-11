@@ -27,6 +27,7 @@
   <ul class="topnav">
     <li><a href="/"{{if eq $.Nav "dashboard"}} class="active"{{end}}>Dashboard</a></li>
     <li><a href="/logs"{{if eq $.Nav "logs"}} class="active"{{end}}>Events</a></li>
+    <li><a href="/alerts"{{if eq $.Nav "alerts"}} class="active"{{end}}>Alerts</a></li>
     <li><a href="/settings"{{if eq $.Nav "settings"}} class="active"{{end}}>Settings</a></li>
     <li class="account" title="{{.Display}} ({{.Email}})"><span>{{.AccountName}}</span></li>
     <li>

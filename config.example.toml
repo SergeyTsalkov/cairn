@@ -37,6 +37,9 @@ receiver_host = ""
 # Intakes added in the web app get the lowest free port in this range. Open
 # the whole range (UDP and TCP) in the server's firewall once.
 intake_ports = "15514-15999"
+# The address people reach the webapp at. Alert posts link to the matching
+# events with it; leave empty for no links.
+public_url = ""
 
 [receiver]
 # Address intakes listen on: "0.0.0.0" for all IPv4 interfaces, "::" for
