@@ -84,6 +84,9 @@ type Alert struct {
 	LastSentAt  *time.Time
 	LastError   string
 	Failures    int
+	// QuietSent: a "no new matches" alert has posted about the current
+	// quiet spell.
+	QuietSent bool
 }
 
 // Where is the alert's scope: its group, or "All Systems".
@@ -102,6 +105,7 @@ func (a Alert) TriggerText() string {
 	if a.Trigger == None {
 		return "no new matches"
 	}
+	// (A "no new matches" alert posts once per quiet spell; see Runner.check.)
 	if a.Threshold == 1 {
 		return "at least 1 new match"
 	}
@@ -123,7 +127,7 @@ func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db} }
 const selectAlert = `
 	SELECT a.id, a.account_id, a.search_id, a.every_minutes, a.trigger, a.threshold, a.timezone, a.url,
 	       a.hide_messages, a.body, a.body_format, a.headers, a.per_match, a.active, s.name, s.query, s.group_id, coalesce(g.name, ''),
-	       a.last_event_id, a.checked_at, a.next_check_at, a.last_sent_at, a.last_error, a.failures
+	       a.last_event_id, a.checked_at, a.next_check_at, a.last_sent_at, a.last_error, a.failures, a.quiet_sent
 	  FROM alerts a
 	  JOIN saved_searches s ON s.id = a.search_id
 	  LEFT JOIN groups g ON g.id = s.group_id`
@@ -132,7 +136,7 @@ func scanAlert(r pgx.CollectableRow) (Alert, error) {
 	var a Alert
 	err := r.Scan(&a.ID, &a.AccountID, &a.SearchID, &a.EveryMinutes, &a.Trigger, &a.Threshold, &a.Timezone, &a.URL,
 		&a.HideMessages, &a.Body, &a.BodyFormat, &a.Headers, &a.PerMatch, &a.Active, &a.SearchName, &a.Query, &a.GroupID, &a.GroupName,
-		&a.LastEventID, &a.CheckedAt, &a.NextCheckAt, &a.LastSentAt, &a.LastError, &a.Failures)
+		&a.LastEventID, &a.CheckedAt, &a.NextCheckAt, &a.LastSentAt, &a.LastError, &a.Failures, &a.QuietSent)
 	return a, err
 }
 
@@ -249,7 +253,8 @@ func (s *Store) Update(ctx context.Context, accountID, id int64, set Settings) e
 	tag, err := s.db.Exec(ctx, `
 		UPDATE alerts SET search_id = $3, every_minutes = $4, trigger = $5, threshold = $6, timezone = $7,
 		       url = $8, hide_messages = $9, body = $10, body_format = $11, headers = $12, per_match = $13,
-		       next_check_at = coalesce(checked_at + make_interval(mins => $4), now())
+		       next_check_at = coalesce(checked_at + make_interval(mins => $4), now()),
+		       quiet_sent = quiet_sent AND trigger = $5
 		 WHERE account_id = $1 AND id = $2`,
 		accountID, id, set.SearchID, set.EveryMinutes, set.Trigger, set.Threshold, set.Timezone, set.URL, set.HideMessages,
 		set.Body, set.BodyFormat, set.Headers, set.PerMatch)
@@ -270,7 +275,8 @@ func (s *Store) SetActive(ctx context.Context, accountID, id int64, active bool)
 		       last_event_id = CASE WHEN $3 AND NOT active THEN NULL ELSE last_event_id END,
 		       next_check_at = CASE WHEN $3 AND NOT active THEN now() ELSE next_check_at END,
 		       last_error = CASE WHEN $3 AND NOT active THEN '' ELSE last_error END,
-		       failures = CASE WHEN $3 AND NOT active THEN 0 ELSE failures END
+		       failures = CASE WHEN $3 AND NOT active THEN 0 ELSE failures END,
+		       quiet_sent = CASE WHEN $3 AND NOT active THEN false ELSE quiet_sent END
 		 WHERE account_id = $1 AND id = $2`, accountID, id, active)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound

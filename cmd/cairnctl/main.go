@@ -49,7 +49,9 @@ logins (a person; belongs to one account):
 intakes (a port logs arrive on; a running cairn-receiver picks up changes):
   intake list [--account <name>]
   intake add <name> --account <name> --listen udp/5514
-             [--keep-months 3] [--group <group>] [--no-auto-add]
+             [--keep-months N] [--group <group>] [--no-auto-add]
+                                      --keep-months: one of intakes.retention_months
+                                        (default: the longest)
                                       --group: new systems join it (created if missing)
                                       --no-auto-add: drop logs from unknown systems
   intake del <udp/5514>               stored logs stay until they expire
@@ -206,7 +208,7 @@ func run(configPath string, args []string) error {
 		}
 	}
 	if errors.Is(err, errUsage) {
-		err = intakeAndPartitionCommands(ctx, pool, args[0]+" "+args[1], o)
+		err = intakeAndPartitionCommands(ctx, pool, cfg.Intakes, args[0]+" "+args[1], o)
 	}
 	if errors.Is(err, errUsage) {
 		return usageExit()
@@ -277,7 +279,7 @@ func readPassword(fromStdin bool) (string, error) {
 	return string(p1), nil
 }
 
-func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, cmd string, o opts) error {
+func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, retention config.Intakes, cmd string, o opts) error {
 	store := intakes.NewStore(pool)
 	switch cmd {
 	case "intake list":
@@ -295,11 +297,11 @@ func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, cmd str
 		if len(o.pos) != 1 || o.vals["account"] == "" || o.vals["listen"] == "" {
 			return errUsage
 		}
-		keep := 3
+		keep := retention.Longest()
 		if v := o.vals["keep-months"]; v != "" {
 			n, err := strconv.Atoi(v)
-			if err != nil {
-				return fmt.Errorf("--keep-months must be a number")
+			if err != nil || !retention.Offers(n) {
+				return fmt.Errorf("--keep-months must be one of intakes.retention_months in the config: %v", retention.RetentionMonths)
 			}
 			keep = n
 		}
@@ -329,18 +331,30 @@ func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, cmd str
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "PARTITION\tMONTH\tKEEP\tSIZE\tROWS (EST.)\tDROPPED ON")
+		unlisted := false
 		var total int64
 		for _, l := range leaves {
 			rows := "-"
 			if l.Rows >= 0 {
 				rows = strconv.FormatInt(l.Rows, 10)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%d months\t%s\t%s\t%s\n", l.Name, l.Month.Format("2006-01"), l.Keep,
+			keep := fmt.Sprintf("%d months", l.Keep)
+			if !retention.Offers(l.Keep) {
+				keep += " *"
+				unlisted = true
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", l.Name, l.Month.Format("2006-01"), keep,
 				humanBytes(l.Bytes), rows, l.ExpiresAt.Format("2006-01-02"))
 			total += l.Bytes
 		}
 		fmt.Fprintf(tw, "\t\t\t%s total\t\t\n", humanBytes(total))
-		return tw.Flush()
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		if unlisted {
+			fmt.Printf("\n* not in intakes.retention_months (%v); still expires as shown\n", retention.RetentionMonths)
+		}
+		return nil
 	case "partitions maintain":
 		res, err := partitions.NewManager(pool).Maintain(ctx, time.Now())
 		if err != nil {

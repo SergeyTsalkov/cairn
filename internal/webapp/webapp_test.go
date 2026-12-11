@@ -35,7 +35,7 @@ func setup(t *testing.T) *harness {
 	life, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: 24 * time.Hour, Quiet: true, Context: life,
-		ReceiverHost: "example.com", IntakePortLo: 15514, IntakePortHi: 15516})
+		ReceiverHost: "example.com", IntakePortLo: 15514, IntakePortHi: 15516, RetentionMonths: []int{1, 3, 6}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,6 +49,9 @@ type Options struct {
 	Alerts *alerts.Runner
 	// IntakePortLo and IntakePortHi bound the ports new intakes get.
 	IntakePortLo, IntakePortHi int
+	// RetentionMonths are the retention lengths intakes can be given, in
+	// ascending order. Default [1, 2, 4].
+	RetentionMonths []int
 	// Context ends live views and their database listener when it's done; cancel
 	// it before shutting the app down. Nil means they run until the process ends.
 	Context context.Context
@@ -81,6 +84,9 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if len(opts.RetentionMonths) == 0 {
+		opts.RetentionMonths = []int{1, 2, 4}
 	}
 	s := &Server{
 		db:       db,

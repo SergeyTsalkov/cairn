@@ -41,6 +41,14 @@ intake_ports = "15514-15999"
 # events with it; leave empty for no links.
 public_url = ""
 
+[intakes]
+# How long intakes can keep logs, in months; each intake picks one. Logs
+# are deleted a whole month at a time, once the month is older than this,
+# so "2" keeps at least 2 months and up to 3. Every length in use adds a
+# partition per month that searches read, so keep the list short. Removing
+# a length doesn't change intakes already using it.
+retention_months = [1, 2, 4]
+
 [receiver]
 # Address intakes listen on: "0.0.0.0" for all IPv4 interfaces, "::" for
 # IPv4 and IPv6. Ports below 1024 (like 514) need root or CAP_NET_BIND_SERVICE.

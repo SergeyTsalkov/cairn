@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -366,5 +367,52 @@ func TestNotifies(t *testing.T) {
 	f.pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE message = 'hello live viewers'`).Scan(&count)
 	if count != 1 {
 		t.Errorf("event not stored when notified: %d", count)
+	}
+}
+
+// The receiver reports which intakes are listening, and why not, for the
+// webapp to show; at shutdown it reports them all stopped.
+func TestReportsStatus(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	// A third intake whose port something else holds.
+	held, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	var busy int64
+	f.pool.QueryRow(ctx, `INSERT INTO intakes (account_id, name, protocol, port) VALUES ($1, 'busy', 'udp', $2) RETURNING id`,
+		f.account, held.LocalAddr().(*net.UDPAddr).Port).Scan(&busy)
+
+	r, cancel := start(t, f.pool, 10*time.Millisecond)
+	status := func() map[string]string {
+		out := map[string]string{}
+		rows, _ := f.pool.Query(ctx, `SELECT i.name, CASE WHEN s.listening THEN 'listening' ELSE s.error END
+		                                FROM intake_status s JOIN intakes i ON i.id = s.intake_id`)
+		defer rows.Close()
+		for rows.Next() {
+			var name, st string
+			rows.Scan(&name, &st)
+			out[name] = st
+		}
+		return out
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(status()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	st := status()
+	if st["web-udp"] != "listening" || st["db-tcp"] != "listening" || !strings.Contains(st["busy"], "address already in use") {
+		t.Fatalf("status after start: %v", st)
+	}
+
+	cancel()
+	r.Wait()
+	st = status()
+	for _, name := range []string{"web-udp", "db-tcp"} {
+		if st[name] != "cairn-receiver was stopped." {
+			t.Errorf("%s after shutdown: %q", name, st[name])
+		}
 	}
 }

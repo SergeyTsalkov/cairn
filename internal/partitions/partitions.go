@@ -53,10 +53,17 @@ type Manager struct {
 	db    *pgxpool.Pool
 	mu    sync.Mutex
 	known map[key]bool
+	// dbClock reads the database server's time; tests replace it.
+	dbClock func(context.Context) (time.Time, error)
 }
 
 func NewManager(db *pgxpool.Pool) *Manager {
-	return &Manager{db: db, known: map[key]bool{}}
+	m := &Manager{db: db, known: map[key]bool{}}
+	m.dbClock = func(ctx context.Context) (t time.Time, err error) {
+		err = db.QueryRow(ctx, `SELECT now()`).Scan(&t)
+		return t, err
+	}
+	return m
 }
 
 // Ensure makes sure the partition for rows received at t with keep_months
@@ -193,8 +200,19 @@ func (m *Manager) Maintain(ctx context.Context, now time.Time) (Result, error) {
 		}
 	}
 
+	// Safety: expiry goes by the earlier of our clock and the database's, so
+	// one clock set wrong can't delete logs early; and the current and
+	// previous months are never dropped, whatever a leaf's name says.
+	dbNow, err := m.dbClock(ctx)
+	if err != nil {
+		return res, err
+	}
+	if dbNow.Before(now) {
+		now = dbNow
+	}
+	protected := MonthStart(now).AddDate(0, -1, 0)
 	for _, l := range before {
-		if now.Before(l.ExpiresAt) {
+		if now.Before(l.ExpiresAt) || !l.Month.Before(protected) {
 			continue
 		}
 		if err := m.drop(ctx, l); err != nil {
@@ -235,4 +253,31 @@ func (m *Manager) drop(ctx context.Context, l Leaf) error {
 	delete(m.known, key{l.Month, l.Keep})
 	m.mu.Unlock()
 	return nil
+}
+
+// Retention describes what's stored at one retention length for an account.
+type Retention struct {
+	Keep int
+	// Oldest is the start of the oldest month with logs stored at this
+	// length; zero if there are none.
+	Oldest time.Time
+	// NextDeletion is when that month is deleted; zero if nothing's stored.
+	NextDeletion time.Time
+	// ThisMonthDeleted is when logs arriving this month will be deleted.
+	ThisMonthDeleted time.Time
+}
+
+// RetentionFor reports on an account's logs stored at keep months.
+func (m *Manager) RetentionFor(ctx context.Context, accountID int64, keep int, now time.Time) (Retention, error) {
+	r := Retention{Keep: keep, ThisMonthDeleted: ExpiresAt(MonthStart(now), keep)}
+	var oldest *time.Time
+	// Pruned to this length's partitions, then the account index's first entry.
+	err := m.db.QueryRow(ctx, `SELECT min(received_at) FROM syslog_events WHERE account_id = $1 AND keep_months = $2`,
+		accountID, keep).Scan(&oldest)
+	if err != nil || oldest == nil {
+		return r, err
+	}
+	r.Oldest = MonthStart(*oldest)
+	r.NextDeletion = ExpiresAt(r.Oldest, keep)
+	return r, nil
 }

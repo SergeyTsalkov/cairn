@@ -33,6 +33,14 @@ func (r *Receiver) reload(ctx context.Context) (reloadCounts, error) {
 	}
 	n.configured = len(list)
 
+	// Tell the webapp which intakes are listening, once the lock is released.
+	var report []intakes.Status
+	defer func() {
+		if err := st.ReportStatus(ctx, report); err != nil && ctx.Err() == nil {
+			log.Printf("reporting intake status: %v", err)
+		}
+	}()
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closing {
@@ -88,6 +96,13 @@ func (r *Receiver) reload(ctx context.Context) (reloadCounts, error) {
 	for id := range r.failing {
 		if !want[id] {
 			delete(r.failing, id)
+		}
+	}
+	for _, it := range list {
+		if _, ok := r.intakes[it.ID]; ok {
+			report = append(report, intakes.Status{IntakeID: it.ID, Listening: true})
+		} else {
+			report = append(report, intakes.Status{IntakeID: it.ID, Error: r.failing[it.ID]})
 		}
 	}
 	return n, nil

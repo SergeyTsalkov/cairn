@@ -15,6 +15,7 @@ import (
 
 	"cairn/internal/config"
 	"cairn/internal/db"
+	"cairn/internal/intakes"
 	"cairn/internal/migrations"
 	"cairn/internal/receiver"
 )
@@ -51,6 +52,9 @@ func main() {
 		log.Fatalf("database has %d pending migration(s); run `cairnctl migrate up` first", pending)
 	}
 
+	if err := intakes.NewStore(pool).WarnRetention(ctx, cfg.Intakes.RetentionMonths, log.Printf); err != nil {
+		log.Printf("checking intake retention: %v", err)
+	}
 	r := receiver.New(pool, receiver.Options{Bind: cfg.Receiver.Bind, Location: loc})
 	if err := r.Start(ctx); err != nil {
 		log.Fatal(err)

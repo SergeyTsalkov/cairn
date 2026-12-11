@@ -17,6 +17,7 @@ import (
 	"cairn/internal/alerts"
 	"cairn/internal/config"
 	"cairn/internal/db"
+	"cairn/internal/intakes"
 	"cairn/internal/migrations"
 	"cairn/internal/netfilter"
 	"cairn/internal/webapp"
@@ -56,6 +57,10 @@ func main() {
 		log.Fatalf("database has %d pending migration(s); run `cairnctl migrate up` first", pending)
 	}
 
+	if err := intakes.NewStore(pool).WarnRetention(ctx, cfg.Intakes.RetentionMonths, log.Printf); err != nil {
+		log.Printf("checking intake retention: %v", err)
+	}
+
 	runner := alerts.NewRunner(pool)
 	runner.PublicURL = w.PublicURL
 	go runner.Run(ctx)
@@ -69,6 +74,7 @@ func main() {
 		ReceiverHost:    w.ReceiverHost,
 		IntakePortLo:    portLo,
 		IntakePortHi:    portHi,
+		RetentionMonths: cfg.Intakes.RetentionMonths,
 		// Ends live views when a shutdown signal arrives, so shutdown isn't
 		// held up by open streams.
 		Context: ctx,

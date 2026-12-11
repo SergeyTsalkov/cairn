@@ -8,6 +8,7 @@
     <div class="info-box mb-4">
       <div class="intake-addr">{{.Host}}:{{.Intake.Port}} <span class="text-body-secondary fw-normal">({{if eq .Intake.Protocol "tcp"}}TCP{{else}}UDP{{end}})</span></div>
       <div class="text-body-secondary">{{.Intake.Name}}</div>
+      <div class="intake-status{{if .StatusProblem}} problem{{end}}"><i class="bi {{if .StatusProblem}}bi-exclamation-triangle-fill{{else}}bi-check-circle-fill{{end}}"></i> {{.Status}}</div>
     </div>
     {{end}}
     {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
@@ -60,7 +61,17 @@
       <div class="row">
         <div class="col-md-7">
           <label class="form-label fw-semibold" for="keep_months">Keep logs for</label>
-          <div class="d-flex align-items-center gap-2"><input class="form-control w-auto" type="number" min="1" max="120" id="keep_months" name="keep_months" value="{{.Intake.KeepMonths}}"> months</div>
+          <select class="form-select w-auto" id="keep_months" name="keep_months">
+            {{range .Retention}}<option value="{{.}}"{{if eq . $.Intake.KeepMonths}} selected{{end}}>{{.}} month{{if ne . 1}}s{{end}}</option>{{end}}
+            {{if .Unlisted}}<option value="{{.Intake.KeepMonths}}" selected>{{.Intake.KeepMonths}} month{{if ne .Intake.KeepMonths 1}}s{{end}} (no longer offered)</option>{{end}}
+          </select>
+          {{with .Stored}}
+          <div class="retention-facts">
+            {{if .Oldest.IsZero}}No logs stored at {{.Keep}} month{{if ne .Keep 1}}s{{end}} yet.
+            {{else}}Oldest logs kept: {{.Oldest.Format "January 2006"}}, deleted on {{.NextDeletion.Format "Jan 2, 2006"}}.{{end}}
+            Logs arriving this month are deleted on {{.ThisMonthDeleted.Format "Jan 2, 2006"}}. <span class="text-body-secondary">(UTC dates; this account's logs at this length, from any of its intakes.)</span>
+          </div>
+          {{end}}
         </div>
         <div class="col-md-5 why"><b>What's this for?</b> Logs are kept at least this long, and up to a month more, since whole months are removed at once. Changes apply to logs arriving from now on.</div>
       </div>

@@ -53,7 +53,7 @@
       <div class="form-check">
         <input class="form-check-input" type="radio" name="trigger" id="t-none" value="none"{{if eq .Alert.Trigger "none"}} checked{{end}}>
         <label class="form-check-label" for="t-none">no new events match</label>
-        <div class="form-text">For noticing when something stops, like a nightly backup that didn't log, or a system that went quiet.</div>
+        <div class="form-text">For noticing when something stops, like a nightly backup that didn't log, or a system that went quiet. It posts once when a check finds nothing, then stays silent until matches return.</div>
       </div>
     </div>
     <div class="mb-3 px-1">

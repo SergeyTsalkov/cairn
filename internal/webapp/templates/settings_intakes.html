@@ -11,7 +11,8 @@
     {{range .Intakes}}
     <div class="intake-card">
       <div class="intake-head">
-        <div><div class="intake-addr">{{$.Host}}:{{.Port}}</div><div class="text-body-secondary">{{.Name}}</div></div>
+        <div><div class="intake-addr">{{$.Host}}:{{.Port}}</div><div class="text-body-secondary">{{.Name}}</div>
+          <div class="intake-status{{if .Problem}} problem{{end}}"><i class="bi {{if .Problem}}bi-exclamation-triangle-fill{{else}}bi-check-circle-fill{{end}}"></i> {{.Status}}</div></div>
         <div class="ms-auto d-flex gap-2">
           <a class="btn btn-sm btn-outline-secondary" href="{{.URL}}">Settings</a>
           <a class="btn btn-sm btn-outline-secondary" href="{{.URL}}/filters">Log Filters</a>
@@ -22,7 +23,7 @@
         {{if .GroupName}}<li>New systems join <a href="/groups/{{.GroupID}}">{{.GroupName}}</a></li>{{end}}
         <li>{{if .AutoAdd}}Accepts unrecognised senders{{else}}Ignores unrecognised senders{{end}}</li>
         <li>Accepting {{if eq .Protocol "tcp"}}TCP (plain text){{else}}UDP{{end}}</li>
-        <li>Keeps logs {{.KeepMonths}} month{{if ne .KeepMonths 1}}s{{end}}</li>
+        <li>Keeps logs {{.KeepMonths}} month{{if ne .KeepMonths 1}}s{{end}}{{if .Unlisted}} <span class="text-body-secondary">(no longer offered; pick another in Settings)</span>{{end}}</li>
         {{if .Filters}}<li>{{.Filters}} log filter{{if ne .Filters 1}}s{{end}} active</li>{{end}}
       </ul>
     </div>

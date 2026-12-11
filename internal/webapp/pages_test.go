@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cairn/internal/intakes"
+	"cairn/internal/partitions"
 	"cairn/internal/testdb"
 )
 
@@ -671,5 +672,82 @@ func TestAlertPages(t *testing.T) {
 	wantRedirect(t, resp, body, "/alerts")
 	if q(`SELECT count(*) FROM alerts WHERE id = $1`, alert) != 0 || q(`SELECT count(*) FROM saved_searches WHERE id = $1`, search) != 1 {
 		t.Error("delete removed the wrong things")
+	}
+}
+
+func TestIntakeRetentionAndStatus(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	ctx := context.Background()
+	// 12 months isn't in the harness's list [1, 3, 6].
+	in := q(`INSERT INTO intakes (account_id, name, protocol, port, keep_months) SELECT id, 'old', 'udp', 15514, 12 FROM accounts WHERE name = 'Acme' RETURNING id`)
+	page := "/settings/intakes/" + id(in)
+
+	_, body := h.get(page, acme)
+	for _, want := range []string{`<option value="1">1 month</option>`, `<option value="6">6 months</option>`,
+		`<option value="12" selected>12 months (no longer offered)</option>`,
+		"No logs stored at 12 months yet.", "Logs arriving this month are deleted on",
+		"Not listening yet: the receiver hasn&#39;t reported on this intake."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("intake page lacks %q", want)
+		}
+	}
+	if _, body := h.get("/settings/intakes", acme); !strings.Contains(body, "Keeps logs 12 months <span class=\"text-body-secondary\">(no longer offered") {
+		t.Error("list doesn't mark the unlisted length")
+	}
+
+	// Saving without changing it keeps it; another unlisted length is refused.
+	resp, body := h.postForm(page, url.Values{"name": {"renamed"}, "auto_add": {"1"}, "keep_months": {"12"}}, acme)
+	wantRedirect(t, resp, body, "/settings/intakes")
+	if q(`SELECT keep_months FROM intakes WHERE id = $1 AND name = 'renamed'`, in) != 12 {
+		t.Error("unchanged unlisted length not kept")
+	}
+	if resp, body := h.postForm(page, url.Values{"name": {"x"}, "keep_months": {"5"}}, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Choose how long to keep logs from the list.") {
+		t.Errorf("unlisted length accepted: %d", resp.StatusCode)
+	}
+	if resp, body := h.postForm("/settings/intakes", url.Values{"name": {"x"}, "protocol": {"udp"}, "keep_months": {"12"}}, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "from the list") {
+		t.Errorf("new intake with an unlisted length: %d", resp.StatusCode)
+	}
+	// Switching to a listed one drops the "no longer offered" choice.
+	resp, body = h.postForm(page, url.Values{"name": {"renamed"}, "keep_months": {"3"}}, acme)
+	wantRedirect(t, resp, body, "/settings/intakes")
+	if _, body := h.get(page, acme); strings.Contains(body, "no longer offered") || !strings.Contains(body, `<option value="3" selected>`) {
+		t.Error("listed length not shown as chosen")
+	}
+	// A new intake defaults to the longest listed length.
+	if _, body := h.get("/settings/intakes/new", acme); !strings.Contains(body, `<option value="6" selected>6 months</option>`) {
+		t.Error("new intake doesn't default to the longest length")
+	}
+
+	// Stored logs: the oldest month at this length, for this account only.
+	at := time.Now().UTC().AddDate(0, -1, 0)
+	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header,
+	   facility, severity, syslog_version, message)
+	   SELECT $1, 3, account_id, id, 1, '10.0.0.1', '', 1, 6, 0, 'x' FROM intakes WHERE id = $2 RETURNING 1`, at, in)
+	month := partitions.MonthStart(at)
+	_, body = h.get(page, acme)
+	if want := "Oldest logs kept: " + month.Format("January 2006") + ", deleted on " + partitions.ExpiresAt(month, 3).Format("Jan 2, 2006"); !strings.Contains(body, want) {
+		t.Errorf("intake page lacks %q", want)
+	}
+
+	// Status, as the receiver reports it.
+	st := intakes.NewStore(testdb.Pool(t))
+	st.ReportStatus(ctx, []intakes.Status{{IntakeID: in, Listening: true}})
+	if _, body := h.get(page, acme); !strings.Contains(body, "bi-check-circle-fill\"></i> Listening") {
+		t.Error("listening not shown")
+	}
+	st.ReportStatus(ctx, []intakes.Status{{IntakeID: in, Error: "listen udp 0.0.0.0:15514: bind: address already in use"}})
+	if _, body := h.get("/settings/intakes", acme); !strings.Contains(body, "Not listening: listen udp 0.0.0.0:15514: bind: address already in use") {
+		t.Error("listen error not shown")
+	}
+	q(`UPDATE intake_status SET listening = true, reported_at = now() - interval '20 minutes' WHERE intake_id = $1 RETURNING 1`, in)
+	if _, body := h.get(page, acme); !strings.Contains(body, "Not listening: the receiver last reported") {
+		t.Error("stale report not shown")
+	}
+	// Another account sees neither the intake nor its status.
+	if resp, _ := h.get(page, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("other account: %d", resp.StatusCode)
+	}
+	if m, _ := st.Statuses(ctx, q(`SELECT id FROM accounts WHERE name = 'Globex'`)); len(m) != 0 {
+		t.Errorf("other account's statuses: %v", m)
 	}
 }

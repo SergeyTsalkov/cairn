@@ -25,6 +25,13 @@ func TestEnsureAndMaintain(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
 	m := NewManager(pool)
+	// The tests move time forward; let the database's clock agree.
+	var dbNow time.Time
+	m.dbClock = func(context.Context) (time.Time, error) { return dbNow, nil }
+	maintain := func(now time.Time) (Result, error) {
+		dbNow = now
+		return m.Maintain(ctx, now)
+	}
 
 	var accountID int64
 	pool.QueryRow(ctx, `INSERT INTO accounts (name) VALUES ('a') RETURNING id`).Scan(&accountID)
@@ -58,7 +65,7 @@ func TestEnsureAndMaintain(t *testing.T) {
 
 	// On 2026-12-15: precreate Dec+Jan for keeps 1 and 12; Oct keep=1 expired
 	// (Oct + 1 + 1 = Dec 1); Nov keep=1 expires Jan 1, so it stays.
-	res, err := m.Maintain(ctx, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	res, err := maintain(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +83,15 @@ func TestEnsureAndMaintain(t *testing.T) {
 		t.Errorf("%d rows left, want 3", n)
 	}
 
+	// Not while the database's clock is still in December 2026, though: one
+	// clock being wrong mustn't delete anything early.
+	dbNow = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	if res, err := m.Maintain(ctx, time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil || len(res.Dropped) != 0 {
+		t.Fatalf("dropped %v with the database clock behind: %v", res.Dropped, err)
+	}
+
 	// On 2027-12-01 everything from 2026 has expired, including month parents.
-	if _, err := m.Maintain(ctx, time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+	if _, err := maintain(time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	leaves, _ := m.List(ctx)
@@ -107,4 +121,35 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestRetentionFor(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	m := NewManager(pool)
+	var a, b int64
+	pool.QueryRow(ctx, `INSERT INTO accounts (name) VALUES ('a') RETURNING id`).Scan(&a)
+	pool.QueryRow(ctx, `INSERT INTO accounts (name) VALUES ('b') RETURNING id`).Scan(&b)
+	put := func(acct int64, at time.Time, keep int) {
+		if err := m.Ensure(ctx, at, keep); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO syslog_events
+			(received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header, facility, severity, syslog_version, message)
+			VALUES ($1, $2, $3, 1, 1, '10.0.0.1', 'raw', 1, 6, 0, 'msg')`, at, keep, acct); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(a, time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC), 2)
+	put(a, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 2)
+	put(b, time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), 2) // another account's older logs don't count
+
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	r, err := m.RetentionFor(ctx, a, 2, now)
+	if err != nil || !r.Oldest.Equal(month(2026, 10)) || !r.NextDeletion.Equal(month(2027, 1)) || !r.ThisMonthDeleted.Equal(month(2027, 3)) {
+		t.Errorf("account a: %+v %v", r, err)
+	}
+	if r, err := m.RetentionFor(ctx, a, 4, now); err != nil || !r.Oldest.IsZero() || !r.ThisMonthDeleted.Equal(month(2027, 5)) {
+		t.Errorf("nothing stored: %+v %v", r, err)
+	}
 }

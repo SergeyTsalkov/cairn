@@ -135,7 +135,10 @@ func (r *Runner) check(ctx context.Context, tx pgx.Tx, a *Alert) error {
 	if err != nil {
 		return err
 	}
-	fire := (a.Trigger == AtLeast && count >= a.Threshold) || (a.Trigger == None && count == 0)
+	// "No new matches" posts once when things go quiet, then stays silent
+	// until a check finds matches again.
+	fire := (a.Trigger == AtLeast && count >= a.Threshold) || (a.Trigger == None && count == 0 && !a.QuietSent)
+	quiet := a.Trigger == None && count == 0
 	if fire {
 		for _, req := range r.requests(a, batch{count: count, evs: evs, from: *a.CheckedAt, to: now}) {
 			if _, _, err := r.send(ctx, a, req); err != nil {
@@ -150,8 +153,9 @@ func (r *Runner) check(ctx context.Context, tx pgx.Tx, a *Alert) error {
 		UPDATE alerts SET last_event_id = $2, checked_at = $3, next_check_at = $4,
 		       last_sent_at = CASE WHEN $5 THEN $3 ELSE last_sent_at END,
 		       last_error = CASE WHEN $5 THEN '' ELSE last_error END,
-		       failures = CASE WHEN $5 THEN 0 ELSE failures END
-		 WHERE id = $1`, a.ID, upTo, now, next, fire)
+		       failures = CASE WHEN $5 THEN 0 ELSE failures END,
+		       quiet_sent = $6
+		 WHERE id = $1`, a.ID, upTo, now, next, fire, quiet)
 	return err
 }
 

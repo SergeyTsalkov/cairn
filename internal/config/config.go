@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,30 @@ type Config struct {
 	Database Database `toml:"database"`
 	Webapp   Webapp   `toml:"webapp"`
 	Receiver Receiver `toml:"receiver"`
+	Intakes  Intakes  `toml:"intakes"`
+}
+
+type Intakes struct {
+	// RetentionMonths are the retention lengths intakes can be given, in
+	// months. Each length in use splits every month's logs into its own
+	// partition, which searches then read, so keep the list short. Removing
+	// a length doesn't change intakes already using it. Default [1, 2, 4].
+	RetentionMonths []int `toml:"retention_months"`
+}
+
+// Offers reports whether months is one of the listed retention lengths.
+func (i Intakes) Offers(months int) bool {
+	for _, m := range i.RetentionMonths {
+		if m == months {
+			return true
+		}
+	}
+	return false
+}
+
+// Longest is the longest listed retention length, the default for new intakes.
+func (i Intakes) Longest() int {
+	return i.RetentionMonths[len(i.RetentionMonths)-1]
 }
 
 type Receiver struct {
@@ -159,6 +184,26 @@ func Parse(b []byte, name string) (*Config, error) {
 	if _, err := r.Location(); err != nil {
 		return nil, fmt.Errorf("%s: receiver.legacy_timezone: %w", name, err)
 	}
+
+	in := &c.Intakes
+	if in.RetentionMonths == nil {
+		in.RetentionMonths = []int{1, 2, 4}
+	}
+	if len(in.RetentionMonths) == 0 {
+		return nil, fmt.Errorf("%s: intakes.retention_months needs at least one length", name)
+	}
+	seen := map[int]bool{}
+	for _, m := range in.RetentionMonths {
+		if m < 1 || m > 120 {
+			return nil, fmt.Errorf("%s: intakes.retention_months: %d isn't between 1 and 120", name, m)
+		}
+		if seen[m] {
+			return nil, fmt.Errorf("%s: intakes.retention_months lists %d twice", name, m)
+		}
+		seen[m] = true
+	}
+	in.RetentionMonths = append([]int(nil), in.RetentionMonths...)
+	sort.Ints(in.RetentionMonths)
 	return &c, nil
 }
 

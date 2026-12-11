@@ -39,6 +39,9 @@ CREATE TABLE alerts (
     last_sent_at  timestamptz,
     last_error    text NOT NULL DEFAULT '',
     failures      integer NOT NULL DEFAULT 0,
+    -- A "no new matches" alert has posted about the current quiet spell, and
+    -- stays silent until a check finds matches again.
+    quiet_sent    boolean NOT NULL DEFAULT false,
 
     UNIQUE (account_id, id),
     -- Deleting a saved search deletes its alerts.

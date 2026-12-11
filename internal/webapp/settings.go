@@ -3,13 +3,16 @@ package webapp
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"cairn/internal/accounts"
 	"cairn/internal/intakes"
+	"cairn/internal/partitions"
 )
 
 func settingsData(c fiber.Ctx, menu, title string) fiber.Map {
@@ -69,6 +72,25 @@ type intakeView struct {
 	Systems int
 	Filters int
 	URL     string
+	// Status is whether the receiver is listening; Problem marks it isn't.
+	Status  string
+	Problem bool
+	// Unlisted: its retention length is no longer offered.
+	Unlisted bool
+}
+
+// retentionOffered reports whether months is a listed retention length.
+func (s *Server) retentionOffered(months int) bool {
+	return slices.Contains(s.opts.RetentionMonths, months)
+}
+
+// checkRetention accepts a listed length, or the one the intake already
+// has (so saving an intake doesn't change a length no longer offered).
+func (s *Server) checkRetention(keep, current int) string {
+	if s.retentionOffered(keep) || (current != 0 && keep == current) {
+		return ""
+	}
+	return "Choose how long to keep logs from the list."
 }
 
 func (s *Server) intakeViews(c fiber.Ctx) ([]intakeView, error) {
@@ -77,9 +99,15 @@ func (s *Server) intakeViews(c fiber.Ctx) ([]intakeView, error) {
 	if err != nil {
 		return nil, err
 	}
+	statuses, err := s.intakes.Statuses(c.Context(), l.AccountID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]intakeView, 0, len(list))
 	for _, in := range list {
-		v := intakeView{Intake: in, URL: "/settings/intakes/" + strconv.FormatInt(in.ID, 10)}
+		v := intakeView{Intake: in, URL: "/settings/intakes/" + strconv.FormatInt(in.ID, 10),
+			Unlisted: !s.retentionOffered(in.KeepMonths)}
+		v.Status, v.Problem = statuses[in.ID].State(time.Now())
 		if err := s.db.QueryRow(c.Context(), `
 			SELECT (SELECT count(DISTINCT system_id) FROM syslog_events
 			         WHERE intake_id = $1 AND received_at > now() - interval '7 days'),
@@ -150,12 +178,32 @@ func (s *Server) renderIntakeForm(c fiber.Ctx, status int, in *intakes.Intake, p
 	d["Problem"] = problem
 	d["Host"] = s.receiverHost(c)
 	d["URL"] = "/settings/intakes/" + strconv.FormatInt(in.ID, 10)
+	d["Retention"] = s.opts.RetentionMonths
+	d["Unlisted"] = !s.retentionOffered(in.KeepMonths)
+	if in.ID != 0 {
+		statuses, err := s.intakes.Statuses(c.Context(), in.AccountID)
+		if err != nil {
+			return err
+		}
+		d["Status"], d["StatusProblem"] = statuses[in.ID].State(time.Now())
+		// Retention as stored, for the intake's length as saved (not as
+		// just submitted, if the form is being shown again).
+		saved, err := s.intakes.Get(c.Context(), in.AccountID, in.ID)
+		if err != nil {
+			return err
+		}
+		r, err := partitions.NewManager(s.db).RetentionFor(c.Context(), in.AccountID, saved.KeepMonths, time.Now())
+		if err != nil {
+			return err
+		}
+		d["Stored"] = r
+	}
 	return s.render(c, status, "settings_intake", d)
 }
 
 func (s *Server) newIntakeForm(c fiber.Ctx) error {
 	return s.renderIntakeForm(c, fiber.StatusOK, &intakes.Intake{
-		AccountID: loginOf(c).AccountID, Protocol: "udp", AutoAdd: true, KeepMonths: 3,
+		AccountID: loginOf(c).AccountID, Protocol: "udp", AutoAdd: true, KeepMonths: s.opts.RetentionMonths[len(s.opts.RetentionMonths)-1],
 	}, "")
 }
 
@@ -167,7 +215,13 @@ func (s *Server) addIntake(c fiber.Ctx) error {
 		GroupID: optionalID(c.FormValue("group")), KeepMonths: keep,
 	}
 	proto := c.FormValue("protocol")
-	in, err := s.intakes.Add(c.Context(), l.AccountID, proto, set, s.opts.IntakePortLo, s.opts.IntakePortHi)
+	var in *intakes.Intake
+	var err error
+	if msg := s.checkRetention(keep, 0); msg != "" {
+		err = &intakes.InvalidError{Msg: msg}
+	} else {
+		in, err = s.intakes.Add(c.Context(), l.AccountID, proto, set, s.opts.IntakePortLo, s.opts.IntakePortHi)
+	}
 	if msg, ok := invalid[*intakes.InvalidError](err); ok {
 		return s.renderIntakeForm(c, fiber.StatusUnprocessableEntity, &intakes.Intake{
 			AccountID: l.AccountID, Name: set.Name, Protocol: proto, AutoAdd: set.AutoAdd,
@@ -202,7 +256,11 @@ func (s *Server) saveIntake(c fiber.Ctx) error {
 		Name: c.FormValue("name"), AutoAdd: c.FormValue("auto_add") != "",
 		GroupID: optionalID(c.FormValue("group")), KeepMonths: keep,
 	}
-	err = s.intakes.Update(c.Context(), in.AccountID, in.ID, set)
+	if msg := s.checkRetention(keep, in.KeepMonths); msg != "" {
+		err = &intakes.InvalidError{Msg: msg}
+	} else {
+		err = s.intakes.Update(c.Context(), in.AccountID, in.ID, set)
+	}
 	if msg, ok := invalid[*intakes.InvalidError](err); ok {
 		in.Name, in.AutoAdd, in.GroupID, in.KeepMonths = set.Name, set.AutoAdd, set.GroupID, set.KeepMonths
 		return s.renderIntakeForm(c, fiber.StatusUnprocessableEntity, in, msg)

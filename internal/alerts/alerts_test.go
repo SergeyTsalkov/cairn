@@ -254,7 +254,21 @@ func TestNoMatchesAndFailures(t *testing.T) {
 		t.Fatalf("no-match post: %+v", p)
 	}
 
-	// A failing webhook: recorded, and the same events are tried again.
+	// Still quiet: no repeat until matches come back.
+	f.due(id)
+	f.run()
+	if p := h.take(); len(p) != 0 || !f.get(id).QuietSent {
+		t.Fatalf("repeated during the same quiet spell: %+v", p)
+	}
+	f.event("db-01", "backup", "nightly backup done")
+	f.due(id)
+	f.run()
+	if p := h.take(); len(p) != 0 || f.get(id).QuietSent {
+		t.Fatalf("matches returning should post nothing and end the quiet spell: %+v", p)
+	}
+
+	// A failing webhook at the next quiet spell: recorded, and tried again
+	// (the spell isn't marked as posted).
 	h.status = 500
 	f.due(id)
 	f.run()
@@ -276,7 +290,10 @@ func TestNoMatchesAndFailures(t *testing.T) {
 		t.Errorf("success didn't clear the failure: %+v", a)
 	}
 
-	// An unreachable webhook.
+	// An unreachable webhook, at a fresh quiet spell.
+	f.event("db-01", "backup", "nightly backup done")
+	f.due(id)
+	f.run()
 	f.exec(`UPDATE alerts SET url = 'http://127.0.0.1:1/' WHERE id = $1`, id)
 	f.due(id)
 	f.run()

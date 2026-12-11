@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -120,6 +121,23 @@ func TestIntakePorts(t *testing.T) {
 	for _, bad := range []string{"abc", "2000-1000", "0-10", "60000-70000", "1-2-3"} {
 		if _, err := Parse([]byte(minimal+"\n[webapp]\nintake_ports = \""+bad+"\"\n"), "test"); err == nil {
 			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestRetentionMonths(t *testing.T) {
+	base := "[database]\nhost = \"h\"\nuser = \"u\"\ndb = \"d\"\n"
+	c, err := Parse([]byte(base), "t")
+	if err != nil || fmt.Sprint(c.Intakes.RetentionMonths) != "[1 2 4]" || c.Intakes.Longest() != 4 || !c.Intakes.Offers(2) || c.Intakes.Offers(3) {
+		t.Fatalf("default: %v %v", c, err)
+	}
+	c, err = Parse([]byte(base+"[intakes]\nretention_months = [12, 3, 6]\n"), "t")
+	if err != nil || fmt.Sprint(c.Intakes.RetentionMonths) != "[3 6 12]" || c.Intakes.Longest() != 12 {
+		t.Fatalf("sorted: %v %v", c, err)
+	}
+	for _, bad := range []string{"[]", "[0]", "[121]", "[2, 2]"} {
+		if _, err := Parse([]byte(base+"[intakes]\nretention_months = "+bad+"\n"), "t"); err == nil {
+			t.Errorf("%s accepted", bad)
 		}
 	}
 }

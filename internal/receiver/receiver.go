@@ -177,10 +177,18 @@ func (r *Receiver) Wait() { <-r.done }
 func (r *Receiver) shutdown() {
 	r.mu.Lock()
 	r.closing = true
+	var report []intakes.Status
 	for _, in := range r.intakes {
 		in.stop()
+		report = append(report, intakes.Status{IntakeID: in.id, Error: "cairn-receiver was stopped."})
 	}
 	r.mu.Unlock()
+	// The run's context is already over, so this gets its own short one.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := intakes.NewStore(r.db).ReportStatus(ctx, report); err != nil {
+		log.Printf("reporting intake status: %v", err)
+	}
+	cancel()
 	r.listeners.Wait()
 	close(r.events) // the writer drains what's left, flushes and exits
 	<-r.flushed
