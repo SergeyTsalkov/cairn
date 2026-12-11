@@ -125,7 +125,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	app.Get("/static*", static.New("", static.Config{FS: sub, MaxAge: 3600}))
+	app.Get("/static*", static.New("", static.Config{FS: sub, MaxAge: 3600, ModifyResponse: assetCache}))
 	app.Get("/healthz", s.healthz)
 
 	app.Get("/login", s.loginForm)
@@ -184,10 +184,14 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 }
 
 func parseTemplates() (map[string]*template.Template, error) {
+	if err := checkAssetRefs(); err != nil {
+		return nil, err
+	}
 	layout, err := template.New("layout.html").Funcs(template.FuncMap{
 		"lower": strings.ToLower,
 		"add":   func(a, b int) int { return a + b },
 		"list":  func(v ...string) []string { return v },
+		"asset": assetURL,
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err

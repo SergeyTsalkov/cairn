@@ -118,12 +118,14 @@
 
   // Tab icon: a dot while new events arrived in a background tab (a
   // preference, on by default).
+  // The page gives both icons' versioned URLs.
   var favicon = document.getElementById('favicon');
+  var plainIcon = favicon && favicon.getAttribute('href');
   function markNew() {
-    if (favicon && document.body.dataset.favicon && document.hidden) favicon.href = '/static/favicon-new.svg';
+    if (favicon && favicon.dataset.new && document.body.dataset.favicon && document.hidden) favicon.href = favicon.dataset.new;
   }
   document.addEventListener('visibilitychange', function () {
-    if (favicon && !document.hidden) favicon.href = '/static/favicon.svg';
+    if (favicon && !document.hidden) favicon.href = plainIcon;
   });
 
   function onEvents(e) {

@@ -15,10 +15,10 @@
       href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.13.1/font/bootstrap-icons.min.css"
       integrity="sha512-t7Few9xlddEmgd3oKZQahkNI4dS6l80+eGEzFQiqtyVYdvcSG2D3Iub77R20BdotfRPA9caaRkg1tyaJiPmO0g=="
       crossorigin="anonymous" referrerpolicy="no-referrer">
-<link rel="stylesheet" href="/static/app.css">
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml" id="favicon">
-<script src="/static/app.js" defer></script>
-{{if eq .Nav "logs"}}<script src="/static/viewer.js" defer></script>{{end}}
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml" id="favicon" data-new="{{asset "favicon-new.svg"}}">
+<script src="{{asset "app.js"}}" defer></script>
+{{if eq .Nav "logs"}}<script src="{{asset "viewer.js"}}" defer></script>{{end}}
 </head>
 <body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}{{with .Login}}{{if .Prefs.Favicon}} data-favicon="1"{{end}}{{end}}>
 <nav class="topbar">
