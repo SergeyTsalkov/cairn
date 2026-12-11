@@ -216,7 +216,7 @@ searches, alerts and log backup settings, but not logs.
 
 - **Turning them on:** set the `[backup]` section to an S3-compatible bucket,
   such as Cloudflare R2 or AWS S3.
-- **When they run:** `cairn-webapp` uploads one every `interval` (default
+- **When they run:** `cairn-webapp` uploads one every `interval_minutes` (default
   hourly), named
   `cairn/settings/cairn-settings-2026-12-11T15-04-05Z.json.gz`.
 - **Cairn never deletes old backups.** Add a lifecycle rule to the bucket

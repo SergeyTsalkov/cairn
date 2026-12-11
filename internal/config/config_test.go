@@ -149,7 +149,7 @@ func TestBackup(t *testing.T) {
 	if err != nil || c.Backup.Enabled() || c.Backup.Every() != time.Hour || c.Backup.Region != "auto" || c.Backup.Prefix != "cairn/settings/" {
 		t.Fatalf("defaults: %+v %v", c.Backup, err)
 	}
-	good := base + "[backup]\nendpoint = \"https://abc.r2.cloudflarestorage.com\"\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\ninterval = \"30m\"\n"
+	good := base + "[backup]\nendpoint = \"https://abc.r2.cloudflarestorage.com\"\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\ninterval_minutes = 30\n"
 	if c, err := Parse([]byte(good), "t"); err != nil || !c.Backup.Enabled() || c.Backup.Every() != 30*time.Minute {
 		t.Fatalf("good: %+v %v", c, err)
 	}
@@ -157,8 +157,9 @@ func TestBackup(t *testing.T) {
 		"missing keys": base + "[backup]\nbucket = \"b\"\nendpoint = \"https://x.example\"\n",
 		"bad endpoint": base + "[backup]\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\nendpoint = \"x.example\"\n",
 		"with a path":  base + "[backup]\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\nendpoint = \"https://x.example/b\"\n",
-		"too often":    base + "[backup]\ninterval = \"1m\"\n",
-		"not a time":   base + "[backup]\ninterval = \"hourly\"\n",
+		"too often":    base + "[backup]\ninterval_minutes = 1\n",
+		"negative":     base + "[backup]\ninterval_minutes = -60\n",
+		"old name":     base + "[backup]\ninterval = \"1h\"\n",
 	} {
 		if _, err := Parse([]byte(cfg), "t"); err == nil {
 			t.Errorf("%s accepted", name)

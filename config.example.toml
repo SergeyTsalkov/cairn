@@ -60,7 +60,9 @@ retention_months = [1, 2, 4]
 # objects under the prefix after, say, 90 days.
 #
 # Restore one into an empty database with: cairnctl restore <name>
-interval = "1h"
+
+# How often to back up. At least 5.
+interval_minutes = 60
 # R2: https://<account id>.r2.cloudflarestorage.com, region "auto".
 # AWS: https://s3.<region>.amazonaws.com, and that region.
 endpoint = ""

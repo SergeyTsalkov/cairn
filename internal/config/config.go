@@ -33,8 +33,8 @@ type Config struct {
 // is set. Cairn never deletes old backups; set a lifecycle rule on the
 // bucket for that.
 type Backup struct {
-	// Interval is how often to back up, e.g. "1h" (the default) or "30m".
-	Interval string `toml:"interval"`
+	// IntervalMinutes is how often to back up: 60 by default, at least 5.
+	IntervalMinutes int `toml:"interval_minutes"`
 	// Endpoint is the S3 API address: for R2,
 	// "https://<account id>.r2.cloudflarestorage.com"; for AWS,
 	// "https://s3.<region>.amazonaws.com".
@@ -53,8 +53,7 @@ func (b Backup) Enabled() bool { return b.Bucket != "" }
 
 // Every is the backup interval.
 func (b Backup) Every() time.Duration {
-	d, _ := time.ParseDuration(b.Interval)
-	return d
+	return time.Duration(b.IntervalMinutes) * time.Minute
 }
 
 type Intakes struct {
@@ -237,11 +236,11 @@ func Parse(b []byte, name string) (*Config, error) {
 	sort.Ints(in.RetentionMonths)
 
 	bk := &c.Backup
-	if bk.Interval == "" {
-		bk.Interval = "1h"
+	if bk.IntervalMinutes == 0 {
+		bk.IntervalMinutes = 60
 	}
-	if d, err := time.ParseDuration(bk.Interval); err != nil || d < 5*time.Minute {
-		return nil, fmt.Errorf("%s: backup.interval must be a duration of at least 5m, like \"1h\", got %q", name, bk.Interval)
+	if bk.IntervalMinutes < 5 {
+		return nil, fmt.Errorf("%s: backup.interval_minutes must be at least 5, got %d", name, bk.IntervalMinutes)
 	}
 	if bk.Region == "" {
 		bk.Region = "auto"
