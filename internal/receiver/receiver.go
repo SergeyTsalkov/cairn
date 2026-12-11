@@ -164,7 +164,7 @@ func (r *Receiver) Start(ctx context.Context) error {
 		return errors.New("no intake could listen")
 	}
 	if n.configured == 0 {
-		log.Print("no intakes configured yet; waiting for one (add it with `cairnctl intake add`)")
+		log.Print("no intakes configured yet; waiting for one (create it in the web app under Settings → Intakes, or with `cairnctl intake add`)")
 	}
 
 	go r.w.run()
