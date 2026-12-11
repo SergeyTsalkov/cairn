@@ -152,7 +152,19 @@ func Parse(b []byte, name string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		var sm *toml.StrictMissingError
 		if errors.As(err, &sm) {
-			return nil, fmt.Errorf("%s: unknown setting(s):\n%s", name, sm.String())
+			// Not sm.String(): it quotes the lines around each mistake, which
+			// can hold passwords and keys.
+			var unknown []string
+			for _, e := range sm.Errors {
+				line, _ := e.Position()
+				unknown = append(unknown, fmt.Sprintf("%s (line %d)", strings.Join(e.Key(), "."), line))
+			}
+			return nil, fmt.Errorf("%s: unknown setting: %s", name, strings.Join(unknown, ", "))
+		}
+		var de *toml.DecodeError
+		if errors.As(err, &de) {
+			line, _ := de.Position()
+			return nil, fmt.Errorf("%s: line %d: %w", name, line, err)
 		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}

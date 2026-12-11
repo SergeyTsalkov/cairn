@@ -166,3 +166,34 @@ func TestBackup(t *testing.T) {
 		}
 	}
 }
+
+// Config errors end up in logs, so they mustn't quote the file's secrets.
+func TestErrorsHideSecrets(t *testing.T) {
+	const secret = "hunter2secret"
+	db := "[database]\nhost = \"h\"\nuser = \"u\"\ndb = \"d\"\n"
+	for name, tc := range map[string]struct{ cfg, want string }{
+		"unknown setting": {db + "password = \"" + secret + "\"\n[backup]\ninterval = \"1h\"\n", "unknown setting: backup.interval (line 7)"},
+		"two unknown":     {db + "pasword = \"" + secret + "\"\nprot = 1\n", "database.pasword (line 5), database.prot (line 6)"},
+		"missing quote":   {db + "password = \"" + secret + "\n", "line 5"},
+		"no quotes":       {db + "password = " + secret + "\n", "line 5"},
+		"wrong type":      {db + "port = \"" + secret + "\"\n", "line 5"},
+		"after the value": {db + "password = \"x\" " + secret + "\n", "line 5"},
+		"session key":     {db + "[webapp]\nsession_key = \"" + secret + "\"\n", ""},
+	} {
+		c, err := Parse([]byte(tc.cfg), "t")
+		if name == "session key" && err == nil {
+			_, err = c.Webapp.SessionKeyBytes()
+		}
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: secret in the error: %v", name, err)
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		t.Logf("%s: %v", name, err)
+	}
+}
