@@ -126,8 +126,18 @@ CREATE TABLE intake_filters (
 );
 CREATE INDEX ON intake_filters (intake_id, position);
 
+-- What the receiver last reported about each intake: whether it's
+-- listening, and if not, why. The receiver reports every few minutes, so an
+-- old reported_at means it isn't running.
+CREATE TABLE intake_status (
+    intake_id   bigint PRIMARY KEY REFERENCES intakes ON DELETE CASCADE,
+    listening   boolean NOT NULL,
+    error       text NOT NULL DEFAULT '',
+    reported_at timestamptz NOT NULL
+);
+
 -- A saved search is a named query, optionally limited to one group (NULL: all
--- systems). Alerts will run them.
+-- systems). Alerts run them.
 CREATE TABLE saved_searches (
     id           bigserial PRIMARY KEY,
     created_at   timestamptz NOT NULL DEFAULT now(),
@@ -143,6 +153,57 @@ CREATE TABLE saved_searches (
 );
 CREATE INDEX ON saved_searches (account_id);
 CREATE INDEX ON saved_searches (group_id);
+
+-- Alerts: a saved search checked on a schedule, posting to a webhook when it
+-- finds at least N new matches, or none at all.
+CREATE TABLE alerts (
+    id            bigserial PRIMARY KEY,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    account_id    bigint NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    search_id     bigint NOT NULL,
+    -- How often it's checked: 1, 10, 60 or 1440 minutes.
+    every_minutes integer NOT NULL CHECK (every_minutes IN (1, 10, 60, 1440)),
+    -- 'at_least': fire when at least threshold new events match.
+    -- 'none': fire when no new events match.
+    trigger       text NOT NULL CHECK (trigger IN ('at_least', 'none')),
+    threshold     integer NOT NULL DEFAULT 1 CHECK (threshold BETWEEN 1 AND 1000000),
+    -- Timestamps in the webhook's payload use this zone.
+    timezone      text NOT NULL DEFAULT 'UTC',
+    url           text NOT NULL CHECK (url ~* '^https?://'),
+    -- Send counts only, without the matching messages.
+    hide_messages boolean NOT NULL DEFAULT false,
+    -- A custom request body with {{placeholders}}; empty sends the standard
+    -- JSON. body_format sets the Content-Type and how values are escaped.
+    body          text NOT NULL DEFAULT '',
+    body_format   text NOT NULL DEFAULT 'json' CHECK (body_format IN ('json', 'form', 'text')),
+    -- Extra request headers, one "Name: value" per line.
+    headers       text NOT NULL DEFAULT '',
+    -- Post each match separately (up to 10 per check) rather than one post per check.
+    per_match     boolean NOT NULL DEFAULT false,
+    active        boolean NOT NULL DEFAULT true,
+
+    -- Where checking has got to: events with ids above last_event_id are new.
+    -- NULL until the first check, which only notes where to start. checked_at
+    -- is when that was.
+    last_event_id bigint,
+    checked_at    timestamptz,
+    next_check_at timestamptz NOT NULL DEFAULT now(),
+    -- Delivery: the last successful post, and the latest problem (cleared by
+    -- a success). A failed post is retried with the same events next time.
+    last_sent_at  timestamptz,
+    last_error    text NOT NULL DEFAULT '',
+    failures      integer NOT NULL DEFAULT 0,
+    -- A "no new matches" alert has posted about the current quiet spell, and
+    -- stays silent until a check finds matches again.
+    quiet_sent    boolean NOT NULL DEFAULT false,
+
+    UNIQUE (account_id, id),
+    -- Deleting a saved search deletes its alerts.
+    FOREIGN KEY (account_id, search_id) REFERENCES saved_searches (account_id, id) ON DELETE CASCADE
+);
+CREATE INDEX ON alerts (account_id);
+CREATE INDEX ON alerts (search_id);
+CREATE INDEX alerts_due_idx ON alerts (next_check_at) WHERE active;
 
 -- Log events, partitioned by month of received_at (UTC), and each month split
 -- by the intake's keep_months. Expiring data is a DROP TABLE of one
@@ -201,10 +262,99 @@ CREATE INDEX syslog_events_system_severe_idx ON syslog_events (system_id, receiv
 CREATE INDEX syslog_events_message_trgm_idx ON syslog_events USING gin (message gin_trgm_ops);
 CREATE INDEX syslog_events_app_name_trgm_idx ON syslog_events USING gin (app_name gin_trgm_ops);
 
+-- Requests to delete a system's logs ("Delete System Logs"), or the system
+-- and its logs ("Delete System"). The webapp works through them in small
+-- batches, resuming after a restart. Finished requests are kept as a record.
+CREATE TABLE deletions (
+    id             bigserial PRIMARY KEY,
+    account_id     bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    -- No foreign key: with remove_system, the system is already gone.
+    system_id      bigint NOT NULL,
+    system_name    text NOT NULL,
+    remove_system  boolean NOT NULL,
+    requested_by   text NOT NULL,
+    requested_at   timestamptz NOT NULL DEFAULT now(),
+    -- Roughly how many events there were to delete, for showing progress.
+    estimated      bigint NOT NULL DEFAULT 0,
+    deleted        bigint NOT NULL DEFAULT 0,
+    -- When to work on it next: later while a Delete System waits out the
+    -- receiver, so other requests go first.
+    next_step_at   timestamptz NOT NULL DEFAULT now(),
+    finished_at    timestamptz
+);
+-- One unfinished request per system.
+CREATE UNIQUE INDEX deletions_pending_idx ON deletions (system_id) WHERE finished_at IS NULL;
+CREATE INDEX ON deletions (account_id);
+
+-- Logs stored per system per hour, kept by the receiver with each batch it
+-- stores, for the usage page. bytes is the size of the messages as received.
+-- No foreign key on system_id: a deleted system's past usage still counts
+-- toward its account's totals. Rows older than 13 months are deleted.
+CREATE TABLE usage_hourly (
+    account_id  bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    hour        timestamptz NOT NULL,
+    system_id   bigint NOT NULL,
+    events      bigint NOT NULL,
+    bytes       bigint NOT NULL,
+    PRIMARY KEY (account_id, hour, system_id)
+);
+
+-- Settings backups (cairn-webapp, [backup] in the config): one row, so that
+-- a backup is taken once per interval even if webapps overlap.
+CREATE TABLE backup_status (
+    one              boolean PRIMARY KEY DEFAULT true CHECK (one),
+    last_attempt_at  timestamptz,
+    last_success_at  timestamptz,
+    last_object      text,
+    last_size        bigint,
+    last_error       text,
+    last_error_at    timestamptz
+);
+INSERT INTO backup_status DEFAULT VALUES;
+
+-- An account's log backups: each UTC day's logs uploaded as a text file to
+-- the account's own S3-compatible bucket (cairn-webapp does the uploads).
+CREATE TABLE log_backup_configs (
+    account_id        bigint PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+    active            boolean NOT NULL DEFAULT true,
+    endpoint          text NOT NULL,
+    region            text NOT NULL DEFAULT 'auto',
+    bucket            text NOT NULL,
+    access_key_id     text NOT NULL,
+    secret_access_key text NOT NULL,
+    prefix            text NOT NULL DEFAULT 'cairn/logs/',
+    -- The earliest day to upload: the day backups were turned on, or an
+    -- earlier one to back up logs already stored.
+    first_day         date NOT NULL,
+    updated_at        timestamptz NOT NULL DEFAULT now()
+);
+
+-- Each day's upload, or attempts at one. A day is uploaded once; later
+-- days never replace it.
+CREATE TABLE log_backup_days (
+    account_id    bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    day           date NOT NULL,
+    object        text,           -- NULL when the day had no logs
+    events        bigint,
+    bytes         bigint,         -- the compressed file's size
+    uploaded_at   timestamptz,    -- NULL until it succeeds
+    attempts      int NOT NULL DEFAULT 0,
+    attempted_at  timestamptz,
+    error         text,
+    PRIMARY KEY (account_id, day)
+);
+
 -- +goose Down
 -- The pg_trgm extension stays: other things may use it, and it's harmless.
+DROP TABLE log_backup_days;
+DROP TABLE log_backup_configs;
+DROP TABLE backup_status;
+DROP TABLE usage_hourly;
+DROP TABLE deletions;
 DROP TABLE syslog_events;
+DROP TABLE alerts;
 DROP TABLE saved_searches;
+DROP TABLE intake_status;
 DROP TABLE intake_filters;
 DROP TABLE intakes;
 DROP VIEW group_members;
