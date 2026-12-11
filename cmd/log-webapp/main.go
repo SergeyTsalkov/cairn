@@ -30,6 +30,7 @@ func main() {
 		log.Fatal(err)
 	}
 	w := cfg.Webapp
+	portLo, portHi, _ := w.IntakePortRange() // checked by config.Load
 	key, err := w.SessionKeyBytes()
 	if err != nil {
 		log.Fatal(err)
@@ -60,6 +61,8 @@ func main() {
 		SecureCookies:   w.SecureCookies(),
 		TrustedProxies:  w.TrustedProxies(),
 		ReceiverHost:    w.ReceiverHost,
+		IntakePortLo:    portLo,
+		IntakePortHi:    portHi,
 		// Ends live views when a shutdown signal arrives, so shutdown isn't
 		// held up by open streams.
 		Context: ctx,

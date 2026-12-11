@@ -44,6 +44,8 @@ type Options struct {
 	// ReceiverHost is the address senders should send syslog to, shown on the
 	// Add Systems and intake pages. Empty: the host the page was requested from.
 	ReceiverHost string
+	// IntakePortLo and IntakePortHi bound the ports new intakes get.
+	IntakePortLo, IntakePortHi int
 	// Context ends live views and their database listener when it's done; cancel
 	// it before shutting the app down. Nil means they run until the process ends.
 	Context context.Context
@@ -151,6 +153,9 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/settings/viewer", in, s.saveViewerSettings)
 	app.Get("/settings/members", in, s.members)
 	app.Get("/settings/intakes", in, s.intakeList)
+	app.Get("/settings/intakes/new", in, s.newIntakeForm) // before :id
+	app.Post("/settings/intakes", in, s.addIntake)
+	app.Post("/settings/intakes/:id/delete", in, s.removeIntake)
 	app.Get("/settings/intakes/:id", in, s.intakeForm)
 	app.Post("/settings/intakes/:id", in, s.saveIntake)
 	app.Get("/settings/intakes/:id/filters", in, s.filtersForm)

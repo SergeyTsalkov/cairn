@@ -404,3 +404,108 @@ func TestIntakeSettings(t *testing.T) {
 		t.Error("Globex sees Acme's intake")
 	}
 }
+
+func TestAddAndRemoveIntakes(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	ctx := context.Background()
+	web := q(`SELECT id FROM groups WHERE name = 'web'`)
+	// Another account's intake holds the first port of the range (15514-15516).
+	q(`INSERT INTO intakes (account_id, name, protocol, port) SELECT id, 'gx', 'tcp', 15514 FROM accounts WHERE name = 'Globex'`)
+
+	conn, err := testdb.Pool(t).Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	conn.Exec(ctx, "LISTEN "+intakes.ChangedChannel)
+	notified := func() bool {
+		wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_, err := conn.Conn().WaitForNotification(wctx)
+		return err == nil
+	}
+
+	_, body := h.get("/settings/intakes", acme)
+	if !strings.Contains(body, `href="/settings/intakes/new"`) {
+		t.Error("intake list has no New Intake button")
+	}
+	_, body = h.get("/settings/intakes/new", acme)
+	if !strings.Contains(body, `action="/settings/intakes"`) || !strings.Contains(body, "Create Intake") || strings.Contains(body, "Delete this intake") {
+		t.Error("new intake form wrong")
+	}
+
+	// Validation re-shows the form with what was typed.
+	for name, form := range map[string]url.Values{
+		"blank name":    {"name": {""}, "protocol": {"udp"}, "keep_months": {"3"}},
+		"bad protocol":  {"name": {"x"}, "protocol": {"sctp"}, "keep_months": {"3"}},
+		"keep 0":        {"name": {"x"}, "protocol": {"udp"}, "keep_months": {"0"}},
+		"other's group": {"name": {"x"}, "protocol": {"udp"}, "keep_months": {"3"}, "group": {fmt.Sprint(q(`INSERT INTO groups (account_id, name) SELECT id, 'gx group' FROM accounts WHERE name = 'Globex' RETURNING id`))}},
+	} {
+		if resp, body := h.postForm("/settings/intakes", form, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "alert-danger") {
+			t.Errorf("%s: %d", name, resp.StatusCode)
+		}
+	}
+	if n := q(`SELECT count(*) FROM intakes`); n != 1 {
+		t.Fatalf("invalid forms created intakes: %d", n)
+	}
+
+	// Created on the lowest port no intake uses with either protocol.
+	resp, body := h.postForm("/settings/intakes", url.Values{"name": {"Routers"}, "protocol": {"udp"}, "auto_add": {"1"},
+		"group": {id(web)}, "keep_months": {"6"}}, acme)
+	loc := wantRedirect(t, resp, body, "/settings/intakes?note=")
+	if !strings.Contains(loc, "example.com%3A15515") {
+		t.Errorf("note doesn't give the address: %s", loc)
+	}
+	routers := q(`SELECT id FROM intakes WHERE name = 'Routers' AND protocol = 'udp' AND port = 15515 AND auto_add AND group_id = $1 AND keep_months = 6`, web)
+	if routers == 0 {
+		t.Fatal("intake not created as entered")
+	}
+	if !notified() {
+		t.Error("receiver not told about the new intake")
+	}
+	resp, body = h.postForm("/settings/intakes", url.Values{"name": {"Switches"}, "protocol": {"tcp"}, "keep_months": {"3"}}, acme)
+	wantRedirect(t, resp, body, "/settings/intakes")
+	if q(`SELECT count(*) FROM intakes WHERE name = 'Switches' AND protocol = 'tcp' AND port = 15516 AND NOT auto_add`) != 1 {
+		t.Error("second intake didn't get the next port")
+	}
+	notified()
+	// The range is now full.
+	resp, body = h.postForm("/settings/intakes", url.Values{"name": {"One more"}, "protocol": {"udp"}, "keep_months": {"3"}}, acme)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Every port from 15514 to 15516 is taken") {
+		t.Errorf("full range: %d", resp.StatusCode)
+	}
+
+	// Delete: another account can't; the owner can, and filters go with it.
+	page := "/settings/intakes/" + id(routers)
+	q(`INSERT INTO intake_filters (account_id, intake_id, position, pattern) SELECT account_id, id, 0, 'x' FROM intakes WHERE id = $1`, routers)
+	if resp, _ := h.postForm(page+"/delete", nil, globex); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("Globex delete: %d", resp.StatusCode)
+	}
+	_, body = h.get(page, acme)
+	if !strings.Contains(body, `action="`+page+`/delete"`) || !strings.Contains(body, "data-confirm") {
+		t.Error("intake page has no confirmed delete button")
+	}
+	resp, body = h.postForm(page+"/delete", nil, acme)
+	wantRedirect(t, resp, body, "/settings/intakes?note=")
+	if q(`SELECT count(*) FROM intakes WHERE id = $1`, routers) != 0 || q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1`, routers) != 0 {
+		t.Error("intake or its filters not deleted")
+	}
+	if !notified() {
+		t.Error("receiver not told about the deletion")
+	}
+	// Its port is free again.
+	h.postForm("/settings/intakes", url.Values{"name": {"Again"}, "protocol": {"tcp"}, "keep_months": {"3"}}, acme)
+	if q(`SELECT count(*) FROM intakes WHERE name = 'Again' AND port = 15515`) != 1 {
+		t.Error("freed port not reused")
+	}
+}
+
+// Times are in the viewer's timezone without a footer saying so.
+func TestNoTimezoneFooter(t *testing.T) {
+	h, acme, _, _ := pagesSetup(t)
+	for _, p := range []string{"/", "/settings/profile"} {
+		if _, body := h.get(p, acme); strings.Contains(body, "Times shown in") {
+			t.Errorf("%s still has the timezone footer", p)
+		}
+	}
+}

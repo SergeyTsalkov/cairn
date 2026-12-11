@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -62,6 +64,9 @@ type Webapp struct {
 	// Add Systems and intake pages. Empty: the host the webapp was reached at
 	// (often right, but not behind Cloudflare, which doesn't pass syslog).
 	ReceiverHost string `toml:"receiver_host"`
+	// IntakePorts is the range new intakes made in the web app get their port
+	// from, e.g. "15514-15999". Open it in the firewall once. Default 15514-15999.
+	IntakePorts string `toml:"intake_ports"`
 	// BehindCloudflare refuses connections from anything but Cloudflare's IPs
 	// (plus AllowedIPs), and takes the client IP from CF-Connecting-IP.
 	BehindCloudflare bool `toml:"behind_cloudflare"`
@@ -123,6 +128,12 @@ func Parse(b []byte, name string) (*Config, error) {
 	}
 	if (w.TLSCert == "") != (w.TLSKey == "") {
 		return nil, fmt.Errorf("%s: webapp.tls_cert and webapp.tls_key must be set together", name)
+	}
+	if w.IntakePorts == "" {
+		w.IntakePorts = "15514-15999"
+	}
+	if _, _, err := w.IntakePortRange(); err != nil {
+		return nil, fmt.Errorf("%s: webapp.intake_ports: %w", name, err)
 	}
 	if _, err := netfilter.Parse(w.AllowedIPs); err != nil {
 		return nil, fmt.Errorf("%s: webapp.allowed_ips: %w", name, err)
@@ -205,4 +216,18 @@ func (w Webapp) TrustedProxies() []string {
 		return nil
 	}
 	return cloudflare.Ranges()
+}
+
+// IntakePortRange parses IntakePorts, e.g. "15514-15999" or a single port.
+func (w Webapp) IntakePortRange() (lo, hi int, err error) {
+	a, b, ok := strings.Cut(strings.TrimSpace(w.IntakePorts), "-")
+	if !ok {
+		b = a
+	}
+	lo, err1 := strconv.Atoi(strings.TrimSpace(a))
+	hi, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || lo < 1 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("want a port range like 15514-15999, got %q", w.IntakePorts)
+	}
+	return lo, hi, nil
 }

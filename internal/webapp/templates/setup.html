@@ -12,7 +12,7 @@ log { source(s_src); destination(d_logserver); };</pre>
   <p class="mb-1"><b>Test it</b> from the system:</p>
   <pre class="code">logger -n {{$.Host}} -P {{.Port}} --{{.Protocol}} "hello from $(hostname)"</pre>
   {{else}}
-  <p class="text-body-secondary">{{.Login.AccountName}} has no intakes yet. Your administrator can add one with <code>logctl intake add</code>.</p>
+  <p class="text-body-secondary">{{.Login.AccountName}} has no intakes yet. <a href="/settings/intakes/new">Create one</a> to get started.</p>
   {{end}}
 </div>
 {{end}}

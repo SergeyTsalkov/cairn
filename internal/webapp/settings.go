@@ -2,7 +2,9 @@ package webapp
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -136,7 +138,11 @@ func (s *Server) renderIntakeForm(c fiber.Ctx, status int, in *intakes.Intake, p
 	if in.GroupID != nil {
 		gid = *in.GroupID
 	}
-	d := settingsData(c, "intakes", "Intake settings")
+	title := "Intake settings"
+	if in.ID == 0 {
+		title = "New intake"
+	}
+	d := settingsData(c, "intakes", title)
 	d["Intake"] = in
 	d["GroupID"] = gid
 	d["Groups"] = names
@@ -145,6 +151,45 @@ func (s *Server) renderIntakeForm(c fiber.Ctx, status int, in *intakes.Intake, p
 	d["Host"] = s.receiverHost(c)
 	d["URL"] = "/settings/intakes/" + strconv.FormatInt(in.ID, 10)
 	return s.render(c, status, "settings_intake", d)
+}
+
+func (s *Server) newIntakeForm(c fiber.Ctx) error {
+	return s.renderIntakeForm(c, fiber.StatusOK, &intakes.Intake{
+		AccountID: loginOf(c).AccountID, Protocol: "udp", AutoAdd: true, KeepMonths: 3,
+	}, "")
+}
+
+func (s *Server) addIntake(c fiber.Ctx) error {
+	l := loginOf(c)
+	keep, _ := strconv.Atoi(c.FormValue("keep_months"))
+	set := intakes.Settings{
+		Name: c.FormValue("name"), AutoAdd: c.FormValue("auto_add") != "",
+		GroupID: optionalID(c.FormValue("group")), KeepMonths: keep,
+	}
+	proto := c.FormValue("protocol")
+	in, err := s.intakes.Add(c.Context(), l.AccountID, proto, set, s.opts.IntakePortLo, s.opts.IntakePortHi)
+	if msg, ok := invalid[*intakes.InvalidError](err); ok {
+		return s.renderIntakeForm(c, fiber.StatusUnprocessableEntity, &intakes.Intake{
+			AccountID: l.AccountID, Name: set.Name, Protocol: proto, AutoAdd: set.AutoAdd,
+			GroupID: set.GroupID, KeepMonths: set.KeepMonths,
+		}, msg)
+	}
+	if err != nil {
+		return err
+	}
+	return saved(c, "/settings/intakes", fmt.Sprintf("Intake created: send logs to %s:%d (%s). The receiver starts listening within seconds.",
+		s.receiverHost(c), in.Port, strings.ToUpper(in.Protocol)))
+}
+
+func (s *Server) removeIntake(c fiber.Ctx) error {
+	in, err := s.intake(c)
+	if in == nil {
+		return err
+	}
+	if err := s.intakes.Remove(c.Context(), in.AccountID, in.ID); err != nil {
+		return err
+	}
+	return saved(c, "/settings/intakes", fmt.Sprintf("Intake %q deleted. Its logs stay until they expire.", in.Name))
 }
 
 func (s *Server) saveIntake(c fiber.Ctx) error {

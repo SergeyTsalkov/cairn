@@ -4,19 +4,37 @@
 <div class="settings">
   {{template "settingsmenu" .}}
   <div class="settings-body">
+    {{if .Intake.ID}}
     <div class="info-box mb-4">
       <div class="intake-addr">{{.Host}}:{{.Intake.Port}} <span class="text-body-secondary fw-normal">({{if eq .Intake.Protocol "tcp"}}TCP{{else}}UDP{{end}})</span></div>
       <div class="text-body-secondary">{{.Intake.Name}}</div>
     </div>
+    {{end}}
     {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
-    <form method="post" class="explained">
+    <form method="post" action="{{if .Intake.ID}}{{.URL}}{{else}}/settings/intakes{{end}}" class="explained" id="intake-form">
       <div class="row">
         <div class="col-md-7">
           <label class="form-label fw-semibold" for="name">Description</label>
-          <input class="form-control" id="name" name="name" value="{{.Intake.Name}}" required>
+          <input class="form-control" id="name" name="name" value="{{.Intake.Name}}" required{{if not .Intake.ID}} autofocus placeholder="e.g. Web servers"{{end}}>
         </div>
         <div class="col-md-5 why"><b>What's this for?</b> Telling this intake from others.</div>
       </div>
+      {{if not .Intake.ID}}
+      <div class="row">
+        <div class="col-md-7">
+          <div class="form-label fw-semibold">Protocol</div>
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="protocol" id="proto-udp" value="udp"{{if ne .Intake.Protocol "tcp"}} checked{{end}}>
+            <label class="form-check-label" for="proto-udp">UDP</label>
+          </div>
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="protocol" id="proto-tcp" value="tcp"{{if eq .Intake.Protocol "tcp"}} checked{{end}}>
+            <label class="form-check-label" for="proto-tcp">TCP</label>
+          </div>
+        </div>
+        <div class="col-md-5 why"><b>What's this for?</b> UDP is what most devices send and never holds a sender up. TCP doesn't lose messages on a busy network, but needs a sender that supports it, like rsyslog or syslog-ng. A port is assigned when you create the intake.</div>
+      </div>
+      {{end}}
       <div class="row">
         <div class="col-md-7">
           <div class="form-label fw-semibold">Accept logs from unrecognised systems?</div>
@@ -46,6 +64,7 @@
         </div>
         <div class="col-md-5 why"><b>What's this for?</b> Logs are kept at least this long, and up to a month more, since whole months are removed at once. Changes apply to logs arriving from now on.</div>
       </div>
+      {{if .Intake.ID}}
       <div class="row">
         <div class="col-md-7">
           <div class="form-label fw-semibold">Filter logs for this intake?</div>
@@ -53,11 +72,14 @@
         </div>
         <div class="col-md-5 why"><b>What's this for?</b> Logs you never want. They're dropped before they're stored.</div>
       </div>
-      <div class="form-foot">
-        <button class="btn btn-primary">Update</button>
-        <a class="btn btn-outline-secondary" href="/settings/intakes">Cancel</a>
-      </div>
+      {{end}}
     </form>
+    {{if .Intake.ID}}<form method="post" action="{{.URL}}/delete" id="delete-form" data-confirm="Delete the intake {{.Intake.Name}} on port {{.Intake.Port}}? Systems sending to it will be ignored from then on. Logs already stored stay until they expire."></form>{{end}}
+    <div class="form-foot d-flex gap-2">
+      <button class="btn btn-primary" form="intake-form">{{if .Intake.ID}}Update{{else}}Create Intake{{end}}</button>
+      <a class="btn btn-outline-secondary" href="/settings/intakes">Cancel</a>
+      {{if .Intake.ID}}<button class="btn btn-danger ms-auto" form="delete-form">Delete this intake</button>{{end}}
+    </div>
   </div>
 </div>
 {{end}}

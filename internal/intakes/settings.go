@@ -58,7 +58,7 @@ type InvalidError struct{ Msg string }
 func (e *InvalidError) Error() string { return e.Msg }
 
 // Settings are the parts of an intake its account can change. The protocol
-// and port are fixed: they need firewall changes, so they're set with logctl.
+// and port are fixed once it's made.
 type Settings struct {
 	Name       string
 	AutoAdd    bool
@@ -82,6 +82,61 @@ func (s *Store) Update(ctx context.Context, accountID, id int64, set Settings) e
 		if errors.As(err, &fk) && fk.SQLState() == "23503" {
 			return &InvalidError{"That group no longer exists."}
 		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	s.Notify(ctx)
+	return nil
+}
+
+// Add creates an intake for an account from the web app. Its port is the
+// lowest in [lo, hi] that no intake uses with either protocol, so a port
+// number always means one intake.
+func (s *Store) Add(ctx context.Context, accountID int64, protocol string, set Settings, lo, hi int) (*Intake, error) {
+	set.Name = strings.TrimSpace(set.Name)
+	if set.Name == "" {
+		return nil, &InvalidError{"Give the intake a description."}
+	}
+	if protocol != "udp" && protocol != "tcp" {
+		return nil, &InvalidError{"Choose UDP or TCP."}
+	}
+	if set.KeepMonths < 1 || set.KeepMonths > 120 {
+		return nil, &InvalidError{"Keep logs for between 1 and 120 months."}
+	}
+	var id int64
+	for try := 0; ; try++ {
+		err := s.db.QueryRow(ctx, `
+			INSERT INTO intakes (account_id, group_id, name, protocol, port, auto_add, keep_months)
+			SELECT $1, $2, $3, $4, p, $5, $6
+			  FROM generate_series($7::int, $8::int) p
+			 WHERE NOT EXISTS (SELECT FROM intakes WHERE port = p)
+			 ORDER BY p LIMIT 1
+			RETURNING id`,
+			accountID, set.GroupID, set.Name, protocol, set.AutoAdd, set.KeepMonths, lo, hi).Scan(&id)
+		var st interface{ SQLState() string }
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil, &InvalidError{fmt.Sprintf("Every port from %d to %d is taken. Your administrator can widen intake_ports in the webapp's config.", lo, hi)}
+		case errors.As(err, &st) && st.SQLState() == "23503":
+			return nil, &InvalidError{"That group no longer exists."}
+		case errors.As(err, &st) && st.SQLState() == "23505" && try < 5:
+			continue // someone else took the same port at the same moment
+		case err != nil:
+			return nil, err
+		}
+		break
+	}
+	s.Notify(ctx)
+	return s.Get(ctx, accountID, id)
+}
+
+// Remove deletes one of an account's intakes. Its stored logs stay until
+// they expire.
+func (s *Store) Remove(ctx context.Context, accountID, id int64) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM intakes WHERE account_id = $1 AND id = $2`, accountID, id)
+	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {

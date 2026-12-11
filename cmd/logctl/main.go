@@ -46,7 +46,7 @@ logins (a person; belongs to one account):
   login passwd <email>                set a new password; logs out its sessions
   login del <email>
 
-intakes (a port logs arrive on; restart log-receiver after changes):
+intakes (a port logs arrive on; a running log-receiver picks up changes):
   intake list [--account <name>]
   intake add <name> --account <name> --listen udp/5514
              [--keep-months 3] [--group <group>] [--no-auto-add]
@@ -310,7 +310,7 @@ func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, cmd str
 		if err != nil {
 			return err
 		}
-		fmt.Printf("created intake %q on %s for account %q; restart log-receiver to start listening\n",
+		fmt.Printf("created intake %q on %s for account %q\n",
 			i.Name, i.Listen(), i.AccountName)
 		return nil
 	case "intake del":
@@ -320,7 +320,7 @@ func intakeAndPartitionCommands(ctx context.Context, pool *pgxpool.Pool, cmd str
 		if err := store.Delete(ctx, o.pos[0]); err != nil {
 			return err
 		}
-		fmt.Printf("deleted intake %s; restart log-receiver to stop listening\n", o.pos[0])
+		fmt.Printf("deleted intake %s; its stored logs stay until they expire\n", o.pos[0])
 		return nil
 	case "partitions list":
 		leaves, err := partitions.NewManager(pool).List(ctx)

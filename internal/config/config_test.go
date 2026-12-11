@@ -98,3 +98,28 @@ func TestBadLegacyTimezone(t *testing.T) {
 		t.Fatal("invalid legacy_timezone accepted")
 	}
 }
+
+func TestIntakePorts(t *testing.T) {
+	c, err := Parse([]byte(minimal), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lo, hi, _ := c.Webapp.IntakePortRange(); lo != 15514 || hi != 15999 {
+		t.Errorf("default range %d-%d", lo, hi)
+	}
+	for in, want := range map[string][2]int{"20000-20099": {20000, 20099}, " 6000 ": {6000, 6000}, "7000 - 7001": {7000, 7001}} {
+		c, err := Parse([]byte(minimal+"\n[webapp]\nintake_ports = \""+in+"\"\n"), "test")
+		if err != nil {
+			t.Errorf("%q: %v", in, err)
+			continue
+		}
+		if lo, hi, _ := c.Webapp.IntakePortRange(); lo != want[0] || hi != want[1] {
+			t.Errorf("%q: got %d-%d", in, lo, hi)
+		}
+	}
+	for _, bad := range []string{"abc", "2000-1000", "0-10", "60000-70000", "1-2-3"} {
+		if _, err := Parse([]byte(minimal+"\n[webapp]\nintake_ports = \""+bad+"\"\n"), "test"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

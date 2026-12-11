@@ -1,10 +1,12 @@
+{{define "actions"}}<a class="btn btn-primary" href="/settings/intakes/new"><i class="bi bi-plus-circle"></i> New Intake</a>{{end}}
+
 {{define "content"}}
 <div class="settings">
   {{template "settingsmenu" .}}
   <div class="settings-body">
     <div class="info-box mb-4">
       <p>Systems send syslog to an intake: an address and port. New systems are recognised automatically when they start logging, and one intake can serve any number of systems.</p>
-      <p class="mb-0">An intake can instead accept only systems it already knows, add new systems to a group, and drop unwanted messages with log filters. New intakes need a port opened on the server, so your administrator adds them with <code>logctl intake add</code>.</p>
+      <p class="mb-0">An intake can instead accept only systems it already knows, add new systems to a group, and drop unwanted messages with log filters. Separate intakes let different kinds of systems have different settings.</p>
     </div>
     {{range .Intakes}}
     <div class="intake-card">
@@ -25,7 +27,7 @@
       </ul>
     </div>
     {{else}}
-    <p class="text-body-secondary">No intakes yet. Your administrator can add one with <code>logctl intake add</code>.</p>
+    <p class="text-body-secondary">No intakes yet. Create one to start receiving logs.</p>
     {{end}}
   </div>
 </div>
