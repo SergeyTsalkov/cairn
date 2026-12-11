@@ -34,7 +34,7 @@ func setup(t *testing.T) *harness {
 	pool := testdb.New(t)
 	life, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: 24 * time.Hour, Quiet: true, Context: life,
+	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: 24 * time.Hour, Context: life,
 		ReceiverHost: "example.com", IntakePortLo: 15514, IntakePortHi: 15516, RetentionMonths: []int{1, 3, 6}})
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestStaticAndHealth(t *testing.T) {
 // reports what c.IP() sees for a request carrying CF-Connecting-IP.
 func clientIP(t *testing.T, trusted []string) string {
 	pool := testdb.Pool(t)
-	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: time.Hour, Quiet: true, TrustedProxies: trusted})
+	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: time.Hour, TrustedProxies: trusted})
 	if err != nil {
 		t.Fatal(err)
 	}

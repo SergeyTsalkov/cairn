@@ -13,7 +13,6 @@ import (
 	_ "time/tzdata" // timezone names work even on hosts without tzdata installed
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/logger"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,8 +40,6 @@ type Options struct {
 	// client address (Cloudflare's ranges, in Cloudflare mode). Empty: use the
 	// TCP peer address.
 	TrustedProxies []string
-	// Quiet disables request logging (for tests).
-	Quiet bool
 	// ReceiverHost is the address senders should send syslog to, shown on the
 	// Add Systems and intake pages. Empty: the host the page was requested from.
 	ReceiverHost string
@@ -111,7 +108,8 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	go s.hub.run(ctx)
 
 	cfg := fiber.Config{
-		AppName: "cairn-webapp",
+		AppName:      "cairn-webapp",
+		ErrorHandler: s.handleError,
 		// fasthttp reuses request buffers; make strings from requests safe to keep.
 		Immutable: true,
 	}
@@ -122,12 +120,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 		cfg.EnableIPValidation = true
 	}
 	app := fiber.New(cfg)
-	app.Use(recover.New())
-	if !opts.Quiet {
-		app.Use(logger.New(logger.Config{
-			Format: "${time} ${ip} ${status} ${method} ${path} ${latency}\n",
-		}))
-	}
+	app.Use(recover.New(recover.Config{EnableStackTrace: true, StackTraceHandler: logPanic}))
 	app.Use(securityHeaders, sameOriginPosts)
 
 	sub, err := fs.Sub(staticFS, "static")
