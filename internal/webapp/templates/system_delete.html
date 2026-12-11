@@ -13,7 +13,7 @@
     {{if lt .Count 0}}all of the stored logs (a large number){{else if eq .Count 0}}the stored logs (there are none){{else}}all <b>{{commas .Count}}</b> stored logs{{end}}
     from <b>{{.System.Name}}</b>. The system stays, with its groups, and logs it sends from now on are kept.</p>
   {{end}}
-  <p class="text-body-secondary small">Deletion runs in the background and can take a few minutes for a busy system. It can't be undone. The database reuses the freed space for new logs rather than shrinking on disk.</p>
+  <p class="text-body-secondary small">Deletion runs in the background and can take a few minutes for a busy system. It can't be undone. The database reuses the freed space for new logs rather than shrinking on disk.{{if .Backups}} Days already uploaded by log backups stay in the bucket.{{end}}</p>
   <form method="post">
     <input type="hidden" name="estimate" value="{{.Count}}">
     {{if .Remove}}

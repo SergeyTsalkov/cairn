@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -877,5 +878,142 @@ func TestUsagePage(t *testing.T) {
 	}
 	if _, body = h.get("/settings/usage", globex); !strings.Contains(body, "77,777") || strings.Contains(body, "web-01") {
 		t.Error("Globex sees the wrong usage")
+	}
+}
+
+func TestLogBackupsPage(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	if resp, _ := h.get("/settings/backups", ""); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("logged out: %d", resp.StatusCode)
+	}
+	_, body := h.get("/settings/backups", acme)
+	if !strings.Contains(body, "Set up log backups") || !strings.Contains(body, "Turn On Log Backups") || !strings.Contains(body, `href="/settings/backups">Log Backups</a>`) {
+		t.Fatal("empty page wrong")
+	}
+
+	// A fake bucket: accepts signed writes with key "good".
+	var mu sync.Mutex
+	var written []string
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Authorization"), "Credential=good/") {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`)
+			return
+		}
+		mu.Lock()
+		written = append(written, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("ETag", `"e"`)
+	}))
+	defer bucket.Close()
+
+	form := url.Values{"endpoint": {bucket.URL}, "region": {"auto"}, "bucket": {"acme-logs"}, "access_key_id": {"good"},
+		"secret_access_key": {"TOPSECRET"}, "prefix": {"cairn/logs"}}
+	with := func(k, v string) url.Values {
+		f := url.Values{}
+		for kk, vv := range form {
+			f[kk] = vv
+		}
+		f.Set(k, v)
+		return f
+	}
+
+	withTest := func(key string) url.Values {
+		f := with("action", "test")
+		f.Set("access_key_id", key)
+		return f
+	}
+
+	// Mistakes are shown with the form kept.
+	resp, body := h.postForm("/settings/backups", with("endpoint", "acme.example.com"), acme)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "should be a URL") || !strings.Contains(body, `value="acme-logs"`) {
+		t.Errorf("bad endpoint: %d", resp.StatusCode)
+	}
+	if _, body = h.postForm("/settings/backups", with("secret_access_key", ""), acme); !strings.Contains(body, "Enter the secret access key.") {
+		t.Error("first save without a secret accepted")
+	}
+
+	// Test Connection writes the test file, without saving.
+	_, body = h.postForm("/settings/backups", with("action", "test"), acme)
+	if !strings.Contains(body, "Connected: wrote <code>cairn/logs/cairn-connection-test.txt</code>") || len(written) != 1 ||
+		written[0] != "PUT /acme-logs/cairn/logs/cairn-connection-test.txt" {
+		t.Errorf("test connection: %v", written)
+	}
+	if q(`SELECT count(*) FROM log_backup_configs`) != 0 {
+		t.Error("testing saved the settings")
+	}
+	if _, body = h.postForm("/settings/backups", withTest("bad"), acme); !strings.Contains(body, "Couldn't write to the bucket: Access Denied") {
+		t.Error("failed test not shown")
+	}
+
+	// Save.
+	resp, _ = h.postForm("/settings/backups", with("action", "save"), acme)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "Log+backups+saved") {
+		t.Fatalf("save: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	_, body = h.get("/settings/backups", acme)
+	for _, want := range []string{"Backing up to <code>acme-logs/cairn/logs/</code>", "Saved; leave blank to keep it", "Nothing uploaded yet", "Pause", "Turn Off"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "TOPSECRET") {
+		t.Error("secret shown on the page")
+	}
+	if _, body = h.get("/settings/backups", globex); !strings.Contains(body, "Set up log backups") || strings.Contains(body, "acme-logs") {
+		t.Error("Globex sees Acme's backups")
+	}
+	// Saving again with the secret left blank keeps it.
+	h.postForm("/settings/backups", with("secret_access_key", ""), acme)
+	if q(`SELECT count(*) FROM log_backup_configs WHERE secret_access_key = 'TOPSECRET'`) != 1 {
+		t.Error("blank secret replaced the saved one")
+	}
+
+	// Earlier stored logs can be backed up too: the seed's oldest is 3 hours
+	// ago, so add one from 5 days ago.
+	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header, facility, severity, syslog_version, message)
+	   SELECT date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '5 days' + interval '1 hour', 3, s.account_id, 0, s.id, '10.0.0.7', '', 1, 6, 0, 'old'
+	     FROM systems s WHERE s.name = 'web-01' RETURNING 1`)
+	if _, body = h.get("/settings/backups", acme); !strings.Contains(body, "Back up 5 earlier days") {
+		t.Error("no backfill offered")
+	}
+	h.postForm("/settings/backups/backfill", nil, acme)
+	if _, body = h.get("/settings/backups", acme); strings.Contains(body, "Back up 5 earlier days") || !strings.Contains(body, "waiting to upload") {
+		t.Error("backfill not applied")
+	}
+
+	// Uploads and failures are listed.
+	q(`INSERT INTO log_backup_days (account_id, day, object, events, bytes, uploaded_at)
+	   SELECT account_id, first_day, 'cairn/logs/x.log.gz', 1234, 2048, now() FROM log_backup_configs RETURNING 1`)
+	q(`INSERT INTO log_backup_days (account_id, day, events, bytes, uploaded_at)
+	   SELECT account_id, first_day + 1, 0, 0, now() FROM log_backup_configs RETURNING 1`)
+	q(`INSERT INTO log_backup_days (account_id, day, attempts, attempted_at, error)
+	   SELECT account_id, first_day + 2, 3, now(), 'The specified bucket does not exist' FROM log_backup_configs RETURNING 1`)
+	_, body = h.get("/settings/backups", acme)
+	for _, want := range []string{"<code>cairn/logs/x.log.gz</code>", "1,234", "2.0 KiB", "No logs that day",
+		"failed at", "(3 tries): The specified bucket does not exist", "Not uploaded yet: The specified bucket does not exist"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+
+	// Pause, resume, turn off.
+	h.postForm("/settings/backups/pause", nil, acme)
+	if _, body = h.get("/settings/backups", acme); !strings.Contains(body, "Paused: nothing is being uploaded") || !strings.Contains(body, "Resume") {
+		t.Error("not paused")
+	}
+	h.postForm("/settings/backups/resume", nil, acme)
+	if q(`SELECT count(*) FROM log_backup_configs WHERE active`) != 1 {
+		t.Error("not resumed")
+	}
+	// Another account's buttons don't touch Acme's.
+	h.postForm("/settings/backups/remove", nil, globex)
+	if q(`SELECT count(*) FROM log_backup_configs`) != 1 {
+		t.Error("Globex removed Acme's backups")
+	}
+	resp, _ = h.postForm("/settings/backups/remove", nil, acme)
+	if resp.StatusCode != http.StatusSeeOther || q(`SELECT count(*) FROM log_backup_configs`) != 0 || q(`SELECT count(*) FROM log_backup_days`) != 0 {
+		t.Error("not turned off")
 	}
 }

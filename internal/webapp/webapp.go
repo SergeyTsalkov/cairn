@@ -185,6 +185,12 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/settings/viewer", in, s.saveViewerSettings)
 	app.Get("/settings/members", in, s.members)
 	app.Get("/settings/usage", in, s.usagePage)
+	app.Get("/settings/backups", in, s.logBackups)
+	app.Post("/settings/backups", in, s.saveLogBackups)
+	app.Post("/settings/backups/backfill", in, s.backfillLogBackups)
+	app.Post("/settings/backups/pause", in, s.setLogBackupsActive(false))
+	app.Post("/settings/backups/resume", in, s.setLogBackupsActive(true))
+	app.Post("/settings/backups/remove", in, s.removeLogBackups)
 	app.Get("/settings/intakes", in, s.intakeList)
 	app.Get("/settings/intakes/new", in, s.newIntakeForm) // before :id
 	app.Post("/settings/intakes", in, s.addIntake)

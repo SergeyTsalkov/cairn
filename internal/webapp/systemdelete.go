@@ -10,6 +10,7 @@ import (
 
 	"cairn/internal/deletions"
 	"cairn/internal/groups"
+	"cairn/internal/logbackup"
 )
 
 // deleteForm confirms Delete System Logs, or with remove Delete System.
@@ -33,13 +34,17 @@ func (s *Server) renderDeleteForm(c fiber.Ctx, status int, remove bool, problem 
 	if err != nil {
 		return err
 	}
+	backups, err := logbackup.NewStore(s.db).Get(c.Context(), l.AccountID)
+	if err != nil {
+		return err
+	}
 	title := "Delete logs of " + sys.Name
 	if remove {
 		title = "Delete system " + sys.Name
 	}
 	return s.render(c, status, "system_delete", fiber.Map{
 		"Title": title, "Heading": title, "Nav": "dashboard",
-		"System": sys, "Remove": remove, "Count": n, "Problem": problem,
+		"System": sys, "Remove": remove, "Count": n, "Problem": problem, "Backups": backups != nil,
 		"Back": "/systems/" + strconv.FormatInt(id, 10),
 	})
 }

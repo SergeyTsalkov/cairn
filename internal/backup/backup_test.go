@@ -34,6 +34,10 @@ func seed(t *testing.T, pool *pgxpool.Pool) {
 		  SELECT a.id, 'SSH', 'sshd "Accepted"', g.id FROM accounts a JOIN groups g ON g.account_id = a.id;
 		INSERT INTO alerts (account_id, search_id, url, every_minutes, trigger, threshold, headers, last_event_id)
 		  SELECT account_id, id, 'https://hooks.example.com/x?token=secret', 10, 'at_least', 1, 'Authorization: Bearer abc', 500 FROM saved_searches;
+		INSERT INTO log_backup_configs (account_id, endpoint, bucket, access_key_id, secret_access_key, first_day)
+		  SELECT id, 'https://x.r2.cloudflarestorage.com', 'logs', 'k', 's', '2026-12-01' FROM accounts WHERE name = 'Acme';
+		INSERT INTO log_backup_days (account_id, day, object, events, bytes, uploaded_at)
+		  SELECT account_id, '2026-12-01', 'cairn/logs/2026/12/2026-12-01.log.gz', 10, 100, now() FROM log_backup_configs;
 		SELECT setval('syslog_events_id_seq', 500);`)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +130,7 @@ func TestDecodeRejects(t *testing.T) {
 		"not gzip":     []byte("hello"),
 		"not json":     gz(t, "hello"),
 		"wrong format": gz(t, `{"format": "something-else", "tables": {}}`),
-		"no tables":    gz(t, `{"format": "`+Format+`", "tables": {"accounts": []}}`),
+		"no accounts":  gz(t, `{"format": "`+Format+`", "tables": {"logins": []}}`),
 	} {
 		if _, err := Decode(data); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -261,5 +265,32 @@ func TestRunner(t *testing.T) {
 	}
 	if st, _ = GetStatus(ctx, pool); st.LastError != "" {
 		t.Errorf("success didn't clear the error: %+v", st)
+	}
+}
+
+// A backup from before a table existed restores, leaving that table empty.
+func TestRestoreOlderFile(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	seed(t, pool)
+	f, err := Export(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(f.Tables, "log_backup_configs")
+	delete(f.Tables, "log_backup_days")
+	data, _ := Encode(f)
+	pool = testdb.New(t)
+	g, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(ctx, pool, g); err != nil {
+		t.Fatal(err)
+	}
+	var accounts, configs int
+	pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts), (SELECT count(*) FROM log_backup_configs)`).Scan(&accounts, &configs)
+	if accounts != 2 || configs != 0 {
+		t.Errorf("accounts %d, log backup configs %d", accounts, configs)
 	}
 }

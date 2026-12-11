@@ -1,0 +1,118 @@
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body backups">
+    {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+    {{with .Test}}
+    <div class="test-result alert {{if .Err}}alert-danger{{else}}alert-success{{end}}">
+      {{if .Err}}<i class="bi bi-x-circle"></i> Couldn't write to the bucket: {{.Err}}
+      {{else}}<i class="bi bi-check-circle"></i> Connected: wrote <code>{{.Object}}</code>. Save to use these settings.{{end}}
+    </div>
+    {{end}}
+
+    {{with .Config}}
+    <div class="info-box mb-4">
+      {{if .Active}}
+      <div class="backup-state"><i class="bi bi-check-circle-fill text-success"></i> Backing up to <code>{{.Bucket}}/{{.Prefix}}</code></div>
+      <div class="text-body-secondary">Next: {{$.NextDay}}'s logs, uploaded around {{$.NextAt}}.{{if $.Pending}} {{$.Pending}} earlier day{{if gt $.Pending 1}}s{{end}} waiting to upload.{{end}}</div>
+      {{else}}
+      <div class="backup-state"><i class="bi bi-pause-circle-fill text-secondary"></i> Paused: nothing is being uploaded to <code>{{.Bucket}}/{{.Prefix}}</code></div>
+      {{end}}
+    </div>
+    {{end}}
+
+    {{with .Failure}}
+    <div class="alert alert-danger">
+      <i class="bi bi-exclamation-triangle-fill"></i> Uploading {{.Day}} failed at {{.When}}{{if gt .Attempts 1}} ({{.Attempts}} tries){{end}}: {{.Error}}<br>
+      Trying again around {{.Retry}}. Logs are deleted when they expire, whether or not they've been backed up.
+    </div>
+    {{end}}
+
+    {{with .Backfill}}
+    <form method="post" action="/settings/backups/backfill" class="backfill">
+      <p class="mb-2">Logs from {{.From}} onward are still stored. Backups started later; the {{.Days}} day{{if .Plural}}s{{end}} before can be backed up too.</p>
+      <button class="btn btn-outline-primary btn-sm"><i class="bi bi-cloud-upload"></i> Back up {{.Days}} earlier day{{if .Plural}}s{{end}}</button>
+    </form>
+    {{end}}
+
+    {{if .Config}}
+    <h2 class="bar-heading">Recent uploads</h2>
+    {{if .Days}}
+    <table class="table table-sm backup-days">
+      <thead><tr><th>Day (UTC)</th><th class="num">Events</th><th class="num">Size</th><th>Uploaded</th><th>File</th></tr></thead>
+      <tbody>
+      {{range .Days}}<tr{{if and .Error (not .UploadedAt)}} class="failed"{{end}}>
+        <td>{{.Label}}</td>
+        {{if .UploadedAt}}
+        <td class="num">{{commas .Events}}</td><td class="num">{{if .Object}}{{.Size}}{{else}}–{{end}}</td><td>{{.Uploaded}}</td>
+        <td>{{if .Object}}<code>{{.Object}}</code>{{else}}<span class="text-body-secondary">No logs that day</span>{{end}}</td>
+        {{else if .Error}}
+        <td colspan="4" class="text-danger">Not uploaded yet: {{.Error}}</td>
+        {{else}}
+        <td colspan="4" class="text-body-secondary">Uploading…</td>
+        {{end}}
+      </tr>{{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="text-body-secondary">Nothing uploaded yet. Days are uploaded once they've ended, starting with {{.FirstDay}}.</p>
+    {{end}}
+    {{else}}
+    <p>Upload a copy of your logs to your own S3-compatible bucket, such as Cloudflare R2 or AWS S3: one gzipped text file per day, like</p>
+    <pre class="backup-sample">cairn/logs/2026/12/2026-12-11.log.gz
+
+Dec 11 15:04:05 web-01 sshd: Accepted publickey for deploy from 203.0.113.7
+Dec 11 15:04:06 db-01 postgres: checkpoint complete</pre>
+    <p class="text-body-secondary small">Days run midnight to midnight UTC, and times are in UTC. A day is uploaded two hours after it ends, and never changed afterwards. Cairn never deletes anything from the bucket: to keep backups for a limited time, add a lifecycle rule to the bucket.</p>
+    {{end}}
+
+    <h2 class="bar-heading">{{if .Config}}Bucket{{else}}Set up log backups{{end}}</h2>
+    <form method="post" action="/settings/backups" id="backup-form" autocomplete="off">
+      {{with .Form}}
+      <div class="mb-3">
+        <label class="form-label" for="endpoint">Endpoint</label>
+        <input class="form-control" id="endpoint" name="endpoint" value="{{.Endpoint}}" placeholder="https://<account id>.r2.cloudflarestorage.com" required>
+        <div class="form-text">For R2, from the bucket's settings, without the bucket name. For AWS: <code>https://s3.&lt;region&gt;.amazonaws.com</code>.</div>
+      </div>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-8">
+          <label class="form-label" for="bucket">Bucket</label>
+          <input class="form-control" id="bucket" name="bucket" value="{{.Bucket}}" required>
+        </div>
+        <div class="col-sm-4">
+          <label class="form-label" for="region">Region</label>
+          <input class="form-control" id="region" name="region" value="{{.Region}}">
+          <div class="form-text"><code>auto</code> for R2</div>
+        </div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="access_key_id">Access key ID</label>
+        <input class="form-control" id="access_key_id" name="access_key_id" value="{{.AccessKeyID}}" required>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="secret_access_key">Secret access key</label>
+        <input class="form-control" type="password" id="secret_access_key" name="secret_access_key" autocomplete="new-password"{{if .SecretSaved}} placeholder="Saved; leave blank to keep it"{{else}} required{{end}}>
+        <div class="form-text">Only needs to write objects: for R2, an API token with “Object Read &amp; Write” for this bucket alone.</div>
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="prefix">Prefix</label>
+        <input class="form-control" id="prefix" name="prefix" value="{{.Prefix}}">
+        <div class="form-text">Files go under this folder. {{if .SecretSaved}}Changing the bucket or prefix starts afresh from today.{{end}}</div>
+      </div>
+      {{end}}
+    </form>
+    {{if .Config}}
+    <form method="post" action="/settings/backups/{{if .Config.Active}}pause{{else}}resume{{end}}" id="active-form"></form>
+    <form method="post" action="/settings/backups/remove" id="remove-form" data-confirm="Turn off log backups and forget this bucket? Files already uploaded stay in the bucket."></form>
+    {{end}}
+    <div class="form-foot d-flex flex-wrap gap-2">
+      <button class="btn btn-primary" form="backup-form" name="action" value="save">{{if .Config}}Save{{else}}Turn On Log Backups{{end}}</button>
+      <button class="btn btn-outline-secondary" form="backup-form" name="action" value="test" formnovalidate>Test Connection</button>
+      {{if .Config}}
+      <button class="btn btn-outline-secondary ms-auto" form="active-form">{{if .Config.Active}}<i class="bi bi-pause-circle"></i> Pause{{else}}<i class="bi bi-play-circle"></i> Resume{{end}}</button>
+      <button class="btn btn-danger" form="remove-form">Turn Off</button>
+      {{end}}
+    </div>
+  </div>
+</div>
+{{end}}

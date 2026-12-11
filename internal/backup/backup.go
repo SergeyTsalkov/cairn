@@ -24,9 +24,11 @@ const Format = "cairn-settings-1"
 
 // Tables are the settings tables, parents before children (the order
 // they're restored in). Logs, usage counts, intake status and deletions in
-// progress aren't settings and aren't backed up.
+// progress aren't settings and aren't backed up. log_backup_days records
+// which days' logs were uploaded, so a restored server doesn't upload them
+// again.
 var Tables = []string{
-	"accounts", "logins", "groups", "systems", "system_ip", "group_system",
+	"accounts", "log_backup_configs", "log_backup_days", "logins", "groups", "systems", "system_ip", "group_system",
 	"intakes", "intake_filters", "saved_searches", "alerts",
 }
 
@@ -85,6 +87,13 @@ func Export(ctx context.Context, db *pgxpool.Pool) (*File, error) {
 		return nil, err
 	}
 	for _, t := range Tables {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, t).Scan(&exists); err != nil || !exists {
+			if err != nil {
+				return nil, err
+			}
+			continue // an older schema
+		}
 		var rows []byte
 		// Sorted by every column, so identical settings give identical files.
 		err := tx.QueryRow(ctx, fmt.Sprintf(
@@ -128,10 +137,9 @@ func Decode(data []byte) (*File, error) {
 	if f.Format != Format {
 		return nil, fmt.Errorf("not a Cairn settings backup (format %q)", f.Format)
 	}
-	for _, t := range Tables {
-		if _, ok := f.Tables[t]; !ok {
-			return nil, fmt.Errorf("backup is missing table %s", t)
-		}
+	// Backups from older schemas lack newer tables.
+	if _, ok := f.Tables["accounts"]; !ok {
+		return nil, fmt.Errorf("backup is missing table accounts")
 	}
 	return &f, nil
 }
@@ -161,7 +169,7 @@ func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
 				f.Schema, v, f.Schema)
 		}
 		var nonEmpty []string
-		for _, t := range Tables {
+		for _, t := range f.tables() {
 			var any bool
 			if err := tx.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT FROM %s)`, pgx.Identifier{t}.Sanitize())).Scan(&any); err != nil {
 				return err
@@ -173,7 +181,7 @@ func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
 		if len(nonEmpty) > 0 {
 			return fmt.Errorf("%w (%s): restore into an empty database", ErrNotEmpty, strings.Join(nonEmpty, ", "))
 		}
-		for _, t := range Tables {
+		for _, t := range f.tables() {
 			id := pgx.Identifier{t}.Sanitize()
 			_, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s SELECT * FROM json_populate_recordset(NULL::%s, $1)`, id, id), string(f.Tables[t]))
 			if err != nil {
@@ -181,7 +189,7 @@ func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
 			}
 		}
 		// Carry on numbering after the restored rows.
-		for _, t := range Tables {
+		for _, t := range f.tables() {
 			var seq *string
 			err := tx.QueryRow(ctx, `
 				SELECT pg_get_serial_sequence(quote_ident($1), 'id') FROM information_schema.columns
@@ -205,3 +213,14 @@ func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
 }
 
 func newGzip(w io.Writer) *gzip.Writer { return gzip.NewWriter(w) }
+
+// tables is the settings tables in f, in restore order.
+func (f *File) tables() []string {
+	var out []string
+	for _, t := range Tables {
+		if _, ok := f.Tables[t]; ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}

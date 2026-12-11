@@ -91,3 +91,9 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 }
 
 func sortObjects(o []Object) { sort.Slice(o, func(i, j int) bool { return o[i].Name < o[j].Name }) }
+
+// PutStream uploads size bytes from r.
+func (s *S3) PutStream(ctx context.Context, name string, r io.Reader, size int64, contentType string) error {
+	_, err := s.client.PutObject(ctx, s.bucket, name, r, size, minio.PutObjectOptions{ContentType: contentType})
+	return err
+}

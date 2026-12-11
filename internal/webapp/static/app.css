@@ -425,3 +425,12 @@ pre.code { background: #f4f4f4; border: 1px solid #e6e6e6; border-radius: 3px; p
   .usage-table .share { width: auto; }
   .share-bar { display: none; }
 }
+/* ---- log backups ---- */
+.backup-state { font-weight: 600; }
+.backup-state code, .backup-days code { font-size: .8rem; }
+.backup-sample { background: #1c1c1c; color: #ddd; padding: .6rem .8rem; border-radius: 4px; font-size: .8rem; white-space: pre-wrap; }
+.backfill { background: #f6f8fb; border: 1px solid #dde3ec; border-radius: 4px; padding: .75rem 1rem; margin-bottom: 1.25rem; }
+.backup-days .num { text-align: right; white-space: nowrap; }
+.backup-days td:first-child { white-space: nowrap; }
+.backup-days td code { word-break: break-all; }
+

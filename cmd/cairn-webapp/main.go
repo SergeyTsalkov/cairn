@@ -20,6 +20,7 @@ import (
 	"cairn/internal/db"
 	"cairn/internal/deletions"
 	"cairn/internal/intakes"
+	"cairn/internal/logbackup"
 	"cairn/internal/migrations"
 	"cairn/internal/netfilter"
 	"cairn/internal/webapp"
@@ -69,6 +70,9 @@ func main() {
 
 	// Deletes systems' logs on request, a batch at a time.
 	go deletions.NewWorker(pool).Run(ctx)
+
+	// Uploads accounts' logs to their own buckets, if they've set one up.
+	go logbackup.NewWorker(pool).Run(ctx)
 
 	if bk := cfg.Backup; bk.Enabled() {
 		bucket, err := backup.NewS3(bk)
