@@ -51,7 +51,7 @@ func newWriter(r *Receiver) *writer {
 
 var copyColumns = []string{
 	"received_at", "keep_months", "account_id", "intake_id", "system_id", "source_ip", "source_port",
-	"raw", "facility", "severity", "syslog_version", "event_time",
+	"raw_header", "raw_full", "facility", "severity", "syslog_version", "event_time",
 	"hostname", "app_name", "procid", "msgid", "structured_data", "message",
 }
 
@@ -146,12 +146,14 @@ func (w *writer) add(ev event) {
 		sd, _ = json.Marshal(m.StructuredData)
 	}
 	addr := ev.src.Addr().Unmap()
+	message := syslog.Clean(m.Message)
+	header, full := syslog.SplitRaw(ev.raw, message)
 	w.batch = append(w.batch, row{in: ev.in, values: []any{
 		ev.received, int32(ev.in.KeepMonths), ev.in.AccountID, ev.in.ID, systemID,
 		netip.PrefixFrom(addr, addr.BitLen()), int32(ev.src.Port()),
-		syslog.Clean(string(ev.raw)), int16(m.Facility), int16(m.Severity), int16(m.Version), eventTime,
+		header, full, int16(m.Facility), int16(m.Severity), int16(m.Version), eventTime,
 		nullable(m.Hostname), nullable(m.AppName), nullable(m.ProcID), nullable(m.MsgID), sd,
-		syslog.Clean(m.Message),
+		message,
 	}})
 	if last, ok := w.pending[systemID]; !ok || ev.received.After(last) {
 		w.pending[systemID] = ev.received

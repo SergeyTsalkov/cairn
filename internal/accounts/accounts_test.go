@@ -38,7 +38,7 @@ func TestAccounts(t *testing.T) {
 	}
 	if _, err := s.db.Exec(ctx, `
 		INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip,
-		                           raw, facility, severity, syslog_version, message)
+		                           raw_header, facility, severity, syslog_version, message)
 		VALUES (now(), 1, $1, 0, 0, '10.0.0.1', 'r', 1, 1, 0, 'm')`, a.ID); err != nil {
 		t.Fatal(err)
 	}

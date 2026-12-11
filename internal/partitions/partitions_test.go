@@ -36,7 +36,7 @@ func TestEnsureAndMaintain(t *testing.T) {
 			return err
 		}
 		_, err := pool.Exec(ctx, `INSERT INTO syslog_events
-			(received_at, keep_months, account_id, intake_id, system_id, source_ip, raw, facility, severity, syslog_version, message)
+			(received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header, facility, severity, syslog_version, message)
 			VALUES ($1, $2, 1, 1, 1, '10.0.0.1', 'raw', 1, 6, 0, 'msg')`, at, keep)
 		return err
 	}

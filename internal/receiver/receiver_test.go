@@ -121,7 +121,7 @@ func TestReceive(t *testing.T) {
 	r, cancel := start(t, f.pool, 50*time.Millisecond)
 
 	sendUDP(t, f.udpPort,
-		"<38>Dec  1 08:00:01 WEB-01 sshd[1234]: Accepted publickey for deploy",
+		"<38>Dec  1 08:00:01 WEB-01 sshd[1234]: Accepted publickey for deploy\n",
 		`<165>1 2026-12-10T22:14:15.003Z web-02 app 42 ID7 [meta@32473 env="prod"] hello 5424`,
 		"hello, I am not syslog",
 		"<13>Dec  1 08:00:02 web-01 app: bad \xff utf8 and a \x00 NUL",
@@ -136,7 +136,7 @@ func TestReceive(t *testing.T) {
 	var raw, msg, host, app, procid, msgid string
 	var sd []byte
 	var keep, version int
-	if err := f.pool.QueryRow(ctx, `SELECT raw, message, hostname, app_name, procid, msgid, structured_data, keep_months, syslog_version
+	if err := f.pool.QueryRow(ctx, `SELECT coalesce(raw_full, raw_header || message), message, hostname, app_name, procid, msgid, structured_data, keep_months, syslog_version
 		FROM syslog_events WHERE app_name = 'app' AND syslog_version = 1`).
 		Scan(&raw, &msg, &host, &app, &procid, &msgid, &sd, &keep, &version); err != nil {
 		t.Fatal(err)
@@ -183,6 +183,19 @@ func TestReceive(t *testing.T) {
 	if tcpKeep != 12 {
 		t.Errorf("TCP intake events keep_months = %d, want 12", tcpKeep)
 	}
+	// Original messages are stored as header + message, never as a full copy,
+	// including the UDP message with a trailing newline.
+	var fallbacks int
+	f.pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE raw_full IS NOT NULL`).Scan(&fallbacks)
+	if fallbacks != 0 {
+		t.Errorf("%d events stored the full original instead of header + message", fallbacks)
+	}
+	var sshRaw string
+	f.pool.QueryRow(ctx, `SELECT raw_header || message FROM syslog_events WHERE app_name = 'sshd'`).Scan(&sshRaw)
+	if sshRaw != "<38>Dec  1 08:00:01 WEB-01 sshd[1234]: Accepted publickey for deploy" {
+		t.Errorf("reassembled original = %q", sshRaw)
+	}
+
 	var otherAccount int
 	f.pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE account_id <> $1`, f.account).Scan(&otherAccount)
 	if otherAccount != 0 {
