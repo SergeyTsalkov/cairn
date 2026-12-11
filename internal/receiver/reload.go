@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/logwatcher/logserver/internal/intakes"
+	"cairn/internal/intakes"
 )
 
 // reloadEvery is how often intakes are re-read even without a notification,
@@ -119,7 +119,7 @@ func describe(c *intakeConfig) string {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// follow reloads intakes when the webapp or logctl announces a change, and
+// follow reloads intakes when the webapp or cairnctl announces a change, and
 // every reloadEvery regardless.
 func (r *Receiver) follow(ctx context.Context) {
 	changed := make(chan struct{}, 1)

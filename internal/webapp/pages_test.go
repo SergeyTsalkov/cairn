@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/logwatcher/logserver/internal/intakes"
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/intakes"
+	"cairn/internal/testdb"
 )
 
 // pagesSetup seeds events (Acme: web-01, db-01 and group "web"; Globex:

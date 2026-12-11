@@ -1,7 +1,7 @@
 // Package accounts manages tenants (accounts) and the people who log in to them (logins).
 //
 // An account owns all data; a login belongs to exactly one account and can do
-// anything within it. Both are created only through logctl.
+// anything within it. Both are created only through cairnctl.
 package accounts
 
 import (

@@ -6,7 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/searches"
+	"cairn/internal/searches"
 )
 
 // searchForm shows the create form (prefilled from ?q= and ?group=, as the

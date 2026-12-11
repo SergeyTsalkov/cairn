@@ -11,9 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/logwatcher/logserver/internal/events"
-	"github.com/logwatcher/logserver/internal/intakes"
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/events"
+	"cairn/internal/intakes"
+	"cairn/internal/testdb"
 )
 
 func freePort(t *testing.T, network string) int {

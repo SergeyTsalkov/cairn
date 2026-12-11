@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/logwatcher/logserver/internal/query"
+	"cairn/internal/query"
 )
 
 var ErrNotFound = errors.New("saved search not found")

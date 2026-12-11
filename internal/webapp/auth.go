@@ -10,12 +10,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/session"
+	"cairn/internal/accounts"
+	"cairn/internal/session"
 )
 
 const (
-	cookieName = "logserver_session"
+	cookieName = "cairn_session"
 	loginKey   = "login"
 	sessionKey = "session"
 	// refreshAfter controls how often an active user's cookie is re-issued to

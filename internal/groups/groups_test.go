@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/testdb"
 )
 
 func TestParseInclude(t *testing.T) {

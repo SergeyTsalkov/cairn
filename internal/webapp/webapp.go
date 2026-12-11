@@ -18,11 +18,11 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/groups"
-	"github.com/logwatcher/logserver/internal/intakes"
-	"github.com/logwatcher/logserver/internal/searches"
-	"github.com/logwatcher/logserver/internal/session"
+	"cairn/internal/accounts"
+	"cairn/internal/groups"
+	"cairn/internal/intakes"
+	"cairn/internal/searches"
+	"cairn/internal/session"
 )
 
 //go:embed templates/*.html
@@ -92,7 +92,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	go s.hub.run(ctx)
 
 	cfg := fiber.Config{
-		AppName: "log-webapp",
+		AppName: "cairn-webapp",
 		// fasthttp reuses request buffers; make strings from requests safe to keep.
 		Immutable: true,
 	}

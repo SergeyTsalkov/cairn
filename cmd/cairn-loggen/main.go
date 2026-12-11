@@ -1,9 +1,9 @@
-// loggen sends realistic synthetic syslog traffic, for testing the receiver
+// cairn-loggen sends realistic synthetic syslog traffic, for testing the receiver
 // and (later) the live log viewer.
 //
-//	loggen -target 127.0.0.1:5514                     # 10 msg/s over UDP, forever
-//	loggen -target 127.0.0.1:5514 -proto tcp -rate 500 -count 10000
-//	loggen -target 127.0.0.1:5514 -hosts 50 -junk 0.01
+//	cairn-loggen -target 127.0.0.1:5514                     # 10 msg/s over UDP, forever
+//	cairn-loggen -target 127.0.0.1:5514 -proto tcp -rate 500 -count 10000
+//	cairn-loggen -target 127.0.0.1:5514 -hosts 50 -junk 0.01
 package main
 
 import (

@@ -85,13 +85,13 @@ func count(pool *pgxpool.Pool) int {
 // them all once it's back, without being restarted.
 func TestDatabaseOutage(t *testing.T) {
 	f := setup(t)
-	pgHost := os.Getenv("LOGSERVER_TEST_PG_TCP")
+	pgHost := os.Getenv("CAIRN_TEST_PG_TCP")
 	if pgHost == "" {
 		pgHost = "127.0.0.1:5432"
 	}
 	px := newProxy(t, pgHost)
 
-	cfg, err := pgxpool.ParseConfig(os.Getenv("LOGSERVER_TEST_DSN"))
+	cfg, err := pgxpool.ParseConfig(os.Getenv("CAIRN_TEST_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestDatabaseOutage(t *testing.T) {
 		err = viaProxy.Ping(context.Background())
 	}
 	if err != nil {
-		t.Skipf("can't reach Postgres over TCP at %s (set LOGSERVER_TEST_PG_TCP): %v", pgHost, err)
+		t.Skipf("can't reach Postgres over TCP at %s (set CAIRN_TEST_PG_TCP): %v", pgHost, err)
 	}
 	defer viaProxy.Close()
 

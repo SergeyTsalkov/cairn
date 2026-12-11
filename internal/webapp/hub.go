@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/logwatcher/logserver/internal/events"
+	"cairn/internal/events"
 )
 
 // hub listens for the receiver's notifications on one dedicated connection

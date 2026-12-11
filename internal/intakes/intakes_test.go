@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/testdb"
 )
 
 func TestIntakes(t *testing.T) {

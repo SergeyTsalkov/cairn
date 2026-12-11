@@ -1,4 +1,4 @@
-// logctl is the admin tool: database migrations, accounts and logins.
+// cairnctl is the admin tool: database migrations, accounts and logins.
 // Accounts and logins can only be created or changed here, never in the web UI.
 package main
 
@@ -20,15 +20,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/term"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/config"
-	"github.com/logwatcher/logserver/internal/db"
-	"github.com/logwatcher/logserver/internal/intakes"
-	"github.com/logwatcher/logserver/internal/migrations"
-	"github.com/logwatcher/logserver/internal/partitions"
+	"cairn/internal/accounts"
+	"cairn/internal/config"
+	"cairn/internal/db"
+	"cairn/internal/intakes"
+	"cairn/internal/migrations"
+	"cairn/internal/partitions"
 )
 
-const usage = `usage: logctl [-config config.toml] <command>
+const usage = `usage: cairnctl [-config config.toml] <command>
 
 database:
   migrate up                          apply all pending migrations
@@ -46,7 +46,7 @@ logins (a person; belongs to one account):
   login passwd <email>                set a new password; logs out its sessions
   login del <email>
 
-intakes (a port logs arrive on; a running log-receiver picks up changes):
+intakes (a port logs arrive on; a running cairn-receiver picks up changes):
   intake list [--account <name>]
   intake add <name> --account <name> --listen udp/5514
              [--keep-months 3] [--group <group>] [--no-auto-add]
@@ -57,7 +57,7 @@ intakes (a port logs arrive on; a running log-receiver picks up changes):
 log storage:
   partitions list                     monthly partitions, sizes and drop dates
   partitions maintain                 create upcoming / drop expired partitions now
-                                      (log-receiver also does this hourly)
+                                      (cairn-receiver also does this hourly)
 
 other:
   gen-key                             print a random webapp.session_key

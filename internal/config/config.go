@@ -1,4 +1,4 @@
-// Package config loads the shared TOML config file used by all logserver binaries.
+// Package config loads the shared TOML config file used by all Cairn binaries.
 package config
 
 import (
@@ -14,8 +14,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/logwatcher/logserver/internal/cloudflare"
-	"github.com/logwatcher/logserver/internal/netfilter"
+	"cairn/internal/cloudflare"
+	"cairn/internal/netfilter"
 )
 
 type Config struct {
@@ -52,7 +52,7 @@ type Webapp struct {
 	// Listen is the address the HTTP server binds to, e.g. "127.0.0.1:8080".
 	Listen string `toml:"listen"`
 	// SessionKey is a base64-encoded 32-byte key used to encrypt session cookies.
-	// Generate one with `logctl gen-key`. Changing it logs everyone out.
+	// Generate one with `cairnctl gen-key`. Changing it logs everyone out.
 	SessionKey string `toml:"session_key"`
 	// SessionHours is how long a login lasts without activity.
 	SessionHours int `toml:"session_hours"`
@@ -175,7 +175,7 @@ func (d Database) DSN() string {
 // SessionKeyBytes decodes and validates the session key.
 func (w Webapp) SessionKeyBytes() ([]byte, error) {
 	if w.SessionKey == "" {
-		return nil, fmt.Errorf("webapp.session_key is not set (generate one with `logctl gen-key`)")
+		return nil, fmt.Errorf("webapp.session_key is not set (generate one with `cairnctl gen-key`)")
 	}
 	k, err := base64.StdEncoding.DecodeString(w.SessionKey)
 	if err != nil {

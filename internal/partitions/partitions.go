@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// lockID serializes partition DDL across processes (receiver, logctl).
+// lockID serializes partition DDL across processes (receiver, cairnctl).
 const lockID = 0x6c6f6773 // "logs"
 
 var leafName = regexp.MustCompile(`^syslog_events_y(\d{4})m(\d{2})(?:_k(\d+))?$`)

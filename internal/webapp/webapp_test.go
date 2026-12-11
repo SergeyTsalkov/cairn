@@ -14,9 +14,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/session"
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/accounts"
+	"cairn/internal/session"
+	"cairn/internal/testdb"
 )
 
 var testKey = bytes.Repeat([]byte{7}, 32)

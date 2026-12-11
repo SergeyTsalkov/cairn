@@ -8,7 +8,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/accounts"
+	"cairn/internal/accounts"
 )
 
 func loginOf(c fiber.Ctx) *accounts.Login { return c.Locals(loginKey).(*accounts.Login) }

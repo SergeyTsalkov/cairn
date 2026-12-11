@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/logwatcher/logserver/internal/events"
-	"github.com/logwatcher/logserver/internal/partitions"
-	"github.com/logwatcher/logserver/internal/syslog"
+	"cairn/internal/events"
+	"cairn/internal/partitions"
+	"cairn/internal/syslog"
 )
 
 type sysKey struct {

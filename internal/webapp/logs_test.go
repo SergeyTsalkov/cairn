@@ -3,7 +3,6 @@ package webapp
 import (
 	"context"
 	"fmt"
-	"github.com/logwatcher/logserver/internal/accounts"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -12,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/logwatcher/logserver/internal/query"
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/accounts"
+	"cairn/internal/query"
+	"cairn/internal/testdb"
 )
 
 // seedEvents gives Acme 150 events (web-01 and db-01, in group "web" and not)

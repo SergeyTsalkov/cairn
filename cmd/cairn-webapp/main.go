@@ -1,4 +1,4 @@
-// log-webapp serves the web UI. It can be restarted independently of log-receiver.
+// cairn-webapp serves the web UI. It can be restarted independently of cairn-receiver.
 package main
 
 import (
@@ -14,11 +14,11 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/config"
-	"github.com/logwatcher/logserver/internal/db"
-	"github.com/logwatcher/logserver/internal/migrations"
-	"github.com/logwatcher/logserver/internal/netfilter"
-	"github.com/logwatcher/logserver/internal/webapp"
+	"cairn/internal/config"
+	"cairn/internal/db"
+	"cairn/internal/migrations"
+	"cairn/internal/netfilter"
+	"cairn/internal/webapp"
 )
 
 func main() {
@@ -52,7 +52,7 @@ func main() {
 		log.Fatalf("checking migrations: %v", err)
 	}
 	if pending > 0 {
-		log.Fatalf("database has %d pending migration(s); run `logctl migrate up` first", pending)
+		log.Fatalf("database has %d pending migration(s); run `cairnctl migrate up` first", pending)
 	}
 
 	app, err := webapp.New(pool, webapp.Options{
@@ -111,7 +111,7 @@ func main() {
 	case allow != nil:
 		log.Printf("only allowed_ips (%d entries) may connect", allow.Len())
 	}
-	log.Printf("log-webapp listening on %s://%s", scheme, w.Listen)
+	log.Printf("cairn-webapp listening on %s://%s", scheme, w.Listen)
 	if err := app.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
 		log.Fatal(err)
 	}

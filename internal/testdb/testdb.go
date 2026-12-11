@@ -1,6 +1,6 @@
 // Package testdb gives integration tests a freshly migrated database.
 //
-// Set LOGSERVER_TEST_DSN to a database whose name ends in "_test"; it is wiped
+// Set CAIRN_TEST_DSN to a database whose name ends in "_test"; it is wiped
 // on every call. Tests are skipped when the variable is unset.
 package testdb
 
@@ -12,15 +12,16 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/logwatcher/logserver/internal/db"
-	"github.com/logwatcher/logserver/internal/migrations"
+
+	"cairn/internal/db"
+	"cairn/internal/migrations"
 )
 
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("LOGSERVER_TEST_DSN")
+	dsn := os.Getenv("CAIRN_TEST_DSN")
 	if dsn == "" {
-		t.Skip("LOGSERVER_TEST_DSN not set; skipping database test")
+		t.Skip("CAIRN_TEST_DSN not set; skipping database test")
 	}
 	ctx := context.Background()
 	pool, err := db.Open(ctx, dsn)
@@ -51,9 +52,9 @@ func New(t *testing.T) *pgxpool.Pool {
 // a second handle onto a database New already prepared.
 func Pool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("LOGSERVER_TEST_DSN")
+	dsn := os.Getenv("CAIRN_TEST_DSN")
 	if dsn == "" {
-		t.Skip("LOGSERVER_TEST_DSN not set; skipping database test")
+		t.Skip("CAIRN_TEST_DSN not set; skipping database test")
 	}
 	pool, err := db.Open(context.Background(), dsn)
 	if err != nil {

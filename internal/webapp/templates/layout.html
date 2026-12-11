@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{with .Title}}{{.}} · {{end}}logserver</title>
+<title>{{with .Title}}{{.}} · {{end}}Cairn</title>
 {{/* Bootstrap 5.3.9 and Bootstrap Icons 1.13.1 from cdnjs. The integrity hashes make
      browsers refuse a modified file. To upgrade, take the new URL and hash from
      https://cdnjs.com/libraries/bootstrap and https://cdnjs.com/libraries/bootstrap-icons. */}}
@@ -22,7 +22,7 @@
 </head>
 <body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}{{with .Login}}{{if .Prefs.Favicon}} data-favicon="1"{{end}}{{end}}>
 <nav class="topbar">
-  <a class="brand" href="/"><span class="brand-mark">›</span>logserver</a>
+  <a class="brand" href="/"><svg class="brand-mark" viewBox="4 6 24 23" aria-hidden="true"><ellipse cx="16" cy="24.2" rx="10" ry="3.9" fill="#9cc8f5"/><ellipse cx="15.2" cy="17.4" rx="7.2" ry="3.3" fill="#c9e2fa"/><ellipse cx="16.4" cy="11.2" rx="4.6" ry="2.8" fill="#fff"/></svg>cairn</a>
   {{with .Login}}
   <ul class="topnav">
     <li><a href="/"{{if eq $.Nav "dashboard"}} class="active"{{end}}>Dashboard</a></li>

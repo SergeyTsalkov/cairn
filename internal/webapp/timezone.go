@@ -6,7 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/session"
+	"cairn/internal/session"
 )
 
 // The browser reports its timezone (static/app.js): on the login form, and

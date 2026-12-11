@@ -21,7 +21,7 @@
   color: #fff; text-decoration: none; font-family: var(--lg-mono); font-weight: 600; font-size: 1.15rem;
 }
 .brand:hover { color: #fff; }
-.brand-mark { color: #9cc8f5; margin-right: .4rem; }
+.brand-mark { width: 1.45rem; height: 1.4rem; margin-right: .5rem; }
 .topnav { display: flex; align-items: stretch; margin: 0; padding: 0; list-style: none; }
 .topnav > li { display: flex; }
 .topnav a, .topnav button, .topnav .account span {

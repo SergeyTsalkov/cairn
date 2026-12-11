@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/logwatcher/logserver/internal/syslog"
+	"cairn/internal/syslog"
 )
 
 // Hosts finds the IDs of the systems whose names match a LIKE pattern

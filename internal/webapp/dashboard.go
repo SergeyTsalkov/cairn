@@ -7,8 +7,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/groups"
-	"github.com/logwatcher/logserver/internal/searches"
+	"cairn/internal/groups"
+	"cairn/internal/searches"
 )
 
 // cardSystems is how many systems a dashboard card lists before "and N more".

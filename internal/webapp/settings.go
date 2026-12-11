@@ -8,8 +8,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/intakes"
+	"cairn/internal/accounts"
+	"cairn/internal/intakes"
 )
 
 func settingsData(c fiber.Ctx, menu, title string) fiber.Map {

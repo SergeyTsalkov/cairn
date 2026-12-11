@@ -1,4 +1,4 @@
-TEST_DSN ?= postgres:///logserver_test?host=/tmp
+TEST_DSN ?= postgres:///cairn_test?host=/tmp
 
 .PHONY: build test vet
 
@@ -10,4 +10,4 @@ vet:
 
 # DB tests wipe the database named by TEST_DSN; its name must end in _test.
 test:
-	LOGSERVER_TEST_DSN="$(TEST_DSN)" go test -p 1 ./...
+	CAIRN_TEST_DSN="$(TEST_DSN)" go test -p 1 ./...

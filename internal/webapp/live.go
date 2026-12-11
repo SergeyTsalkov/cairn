@@ -11,8 +11,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/events"
+	"cairn/internal/accounts"
+	"cairn/internal/events"
 )
 
 // Live view tuning. Variables so tests can shorten them.

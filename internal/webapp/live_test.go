@@ -13,7 +13,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/testdb"
 )
 
 // liveServer serves the harness's app on a real socket: streams need one.

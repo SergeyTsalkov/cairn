@@ -8,7 +8,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/logwatcher/logserver/internal/groups"
+	"cairn/internal/groups"
 )
 
 // groupPageSize is how many systems a group's page lists at a time.

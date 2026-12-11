@@ -24,9 +24,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/logwatcher/logserver/internal/intakes"
-	"github.com/logwatcher/logserver/internal/partitions"
-	"github.com/logwatcher/logserver/internal/syslog"
+	"cairn/internal/intakes"
+	"cairn/internal/partitions"
+	"cairn/internal/syslog"
 )
 
 type Options struct {
@@ -158,7 +158,7 @@ func (r *Receiver) Start(ctx context.Context) error {
 		return errors.New("no intake could listen")
 	}
 	if n.configured == 0 {
-		log.Print("no intakes configured yet; waiting for one (add it with `logctl intake add`)")
+		log.Print("no intakes configured yet; waiting for one (add it with `cairnctl intake add`)")
 	}
 
 	go r.w.run()

@@ -15,9 +15,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/logwatcher/logserver/internal/accounts"
-	"github.com/logwatcher/logserver/internal/events"
-	"github.com/logwatcher/logserver/internal/query"
+	"cairn/internal/accounts"
+	"cairn/internal/events"
+	"cairn/internal/query"
 )
 
 const pageSize = 100

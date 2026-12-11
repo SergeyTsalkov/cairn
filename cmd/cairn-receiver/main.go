@@ -1,5 +1,5 @@
-// log-receiver listens on every intake's port and stores incoming syslog
-// messages. It runs independently of log-webapp.
+// cairn-receiver listens on every intake's port and stores incoming syslog
+// messages. It runs independently of cairn-webapp.
 //
 // Intakes are read at startup; restart the receiver after adding or changing
 // one. Ports below 1024 (like 514) need root or CAP_NET_BIND_SERVICE.
@@ -13,10 +13,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/logwatcher/logserver/internal/config"
-	"github.com/logwatcher/logserver/internal/db"
-	"github.com/logwatcher/logserver/internal/migrations"
-	"github.com/logwatcher/logserver/internal/receiver"
+	"cairn/internal/config"
+	"cairn/internal/db"
+	"cairn/internal/migrations"
+	"cairn/internal/receiver"
 )
 
 func main() {
@@ -48,7 +48,7 @@ func main() {
 		log.Fatalf("checking migrations: %v", err)
 	}
 	if pending > 0 {
-		log.Fatalf("database has %d pending migration(s); run `logctl migrate up` first", pending)
+		log.Fatalf("database has %d pending migration(s); run `cairnctl migrate up` first", pending)
 	}
 
 	r := receiver.New(pool, receiver.Options{Bind: cfg.Receiver.Bind, Location: loc})

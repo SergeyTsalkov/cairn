@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/logwatcher/logserver/internal/testdb"
+	"cairn/internal/testdb"
 )
 
 func month(y int, m time.Month) time.Time { return time.Date(y, m, 1, 0, 0, 0, 0, time.UTC) }

@@ -1,16 +1,16 @@
-# logserver configuration, shared by log-webapp, log-receiver and logctl.
+# Cairn configuration, shared by cairn-webapp, cairn-receiver and cairnctl.
 
 [database]
 host = "localhost"        # or a Unix socket directory, e.g. "/var/run/postgresql"
 port = 5432
-user = "logserver"
+user = "cairn"
 password = "change-me"
-db = "logserver"
+db = "cairn"
 sslmode = "disable"
 
 [webapp]
 listen = "127.0.0.1:8080"
-# Encrypts session cookies. Generate with: logctl gen-key
+# Encrypts session cookies. Generate with: cairnctl gen-key
 # Changing it logs everyone out.
 session_key = ""
 # A login expires after this many hours without activity.
