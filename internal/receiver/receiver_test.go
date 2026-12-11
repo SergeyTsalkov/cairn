@@ -455,3 +455,48 @@ func TestForgetsRemovedSystem(t *testing.T) {
 		t.Errorf("recreated system in %d groups, want 1", groups)
 	}
 }
+
+// Each stored batch adds to the hourly usage counts per system.
+func TestUsageCounts(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	r, cancel := start(t, f.pool, 10*time.Millisecond)
+	defer func() { cancel(); r.Wait() }()
+	for i := 0; i < 30; i++ {
+		host := "web-01"
+		if i%3 == 0 {
+			host = "web-02"
+		}
+		sendUDP(t, f.udpPort, fmt.Sprintf("<13>Dec  1 08:00:00 %s app: usage message %d\n", host, i))
+	}
+	waitForRows(t, f.pool, 30)
+	time.Sleep(100 * time.Millisecond)
+
+	rows, err := f.pool.Query(ctx, `
+		SELECT s.name, u.events, u.bytes,
+		       (SELECT sum(octet_length(coalesce(raw_full, raw_header || message))) FROM syslog_events e WHERE e.system_id = s.id)
+		  FROM usage_hourly u JOIN systems s ON s.id = u.system_id
+		 WHERE u.account_id = $1 ORDER BY s.name`, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var events, bytes, stored int64
+		rows.Scan(&name, &events, &bytes, &stored)
+		got[name] = events
+		if bytes != stored {
+			t.Errorf("%s: %d bytes counted, %d stored", name, bytes, stored)
+		}
+	}
+	if got["web-01"] != 20 || got["web-02"] != 10 || len(got) != 2 {
+		t.Errorf("usage counts: %v", got)
+	}
+	var other int
+	f.pool.QueryRow(ctx, `SELECT count(*) FROM usage_hourly WHERE account_id = $1`, f.other).Scan(&other)
+	if other != 0 {
+		t.Errorf("other account has %d usage rows", other)
+	}
+}

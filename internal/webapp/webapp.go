@@ -184,6 +184,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Get("/settings/viewer", in, s.viewerSettings)
 	app.Post("/settings/viewer", in, s.saveViewerSettings)
 	app.Get("/settings/members", in, s.members)
+	app.Get("/settings/usage", in, s.usagePage)
 	app.Get("/settings/intakes", in, s.intakeList)
 	app.Get("/settings/intakes/new", in, s.newIntakeForm) // before :id
 	app.Post("/settings/intakes", in, s.addIntake)
@@ -205,6 +206,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"add":    func(a, b int) int { return a + b },
 		"list":   func(v ...string) []string { return v },
 		"commas": commas,
+		"bytes":  humanBytes,
 		"asset":  assetURL,
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {

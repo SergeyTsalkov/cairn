@@ -401,3 +401,27 @@ pre.code { background: #f4f4f4; border: 1px solid #e6e6e6; border-radius: 3px; p
 @media (max-width: 768px) {
   .bottombar > .bar-clear { margin: 0 0 .5rem -.4rem; }
 }
+/* ---- usage ---- */
+.usage-facts { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; margin-bottom: 1rem; }
+.usage-num { font-size: 1.6rem; font-weight: 600; line-height: 1.2; }
+.usage-what { color: #666; font-size: .875rem; }
+.usage-chart { display: block; width: 100%; height: auto; margin: .5rem 0 1.5rem; }
+.usage-chart rect { fill: var(--lg-blue); opacity: .8; }
+.usage-chart rect:hover { opacity: 1; }
+.usage-chart rect.today { fill: #6ea8e4; }
+.usage-chart .axis { stroke: #bbb; stroke-width: 1; }
+.usage-chart text { font-size: 11px; fill: #777; }
+.usage-table .num, .usage-table .name { white-space: nowrap; }
+.usage-table .num { text-align: right; }
+.usage-table .share { width: 32%; white-space: nowrap; }
+.usage-table .share span { display: inline-block; width: 3.5rem; text-align: right; font-size: .875rem; color: #555; }
+.share-bar { display: inline-block; vertical-align: middle; width: calc(100% - 4rem); height: 8px; }
+.share-bar rect { fill: var(--lg-blue); }
+.share-bar rect.track { fill: #eee; }
+.usage-months { max-width: 32rem; }
+@media (max-width: 768px) {
+  /* The chart scales down to the screen; keep its text readable. */
+  .usage-chart text { font-size: 26px; }
+  .usage-table .share { width: auto; }
+  .share-bar { display: none; }
+}

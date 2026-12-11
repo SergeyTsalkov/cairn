@@ -835,3 +835,47 @@ func TestDeleteSystemPages(t *testing.T) {
 		t.Error("another account sees the removal")
 	}
 }
+
+func TestUsagePage(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	if resp, _ := h.get("/settings/usage", ""); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("logged out: %d", resp.StatusCode)
+	}
+	_, body := h.get("/settings/usage", acme)
+	if !strings.Contains(body, "No logs in the last 30 days.") || !strings.Contains(body, `href="/settings/usage">Usage</a>`) {
+		t.Error("empty usage page wrong")
+	}
+
+	web := q(`SELECT id FROM systems WHERE name = 'web-01'`)
+	db := q(`SELECT id FROM systems WHERE name = 'db-01'`)
+	q(`INSERT INTO usage_hourly (account_id, system_id, hour, events, bytes)
+	   SELECT a.id, v.sys, date_trunc('hour', now()) - v.ago, v.events, v.bytes
+	     FROM accounts a, (VALUES ($1::bigint, interval '1 hour', 1200, 3145728),
+	                              ($2::bigint, interval '2 days', 300, 1048576),
+	                              (999, interval '3 days', 10, 2048)) AS v(sys, ago, events, bytes)
+	    WHERE a.name = 'Acme' RETURNING 1`, web, db)
+	q(`INSERT INTO usage_hourly (account_id, system_id, hour, events, bytes)
+	   SELECT a.id, s.id, date_trunc('hour', now()), 77777, 77777777 FROM accounts a JOIN systems s ON s.account_id = a.id
+	    WHERE a.name = 'Globex' RETURNING 1`)
+
+	_, body = h.get("/settings/usage", acme)
+	for _, want := range []string{
+		`<div class="usage-num">4.0 MiB</div><div class="usage-what">logged in the last 30 days</div>`,
+		`<div class="usage-num">1,510</div>`,
+		`<a href="/logs?system=web-01">web-01</a>`, "<td class=\"num\">3.0 MiB</td>", "<span>75.0%</span>",
+		"a deleted system", "<rect class=\"today\"", "<title>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("usage page lacks %q", want)
+		}
+	}
+	if strings.Index(body, ">web-01<") > strings.Index(body, ">db-01<") {
+		t.Error("systems not largest first")
+	}
+	if strings.Contains(body, "77,777") || strings.Contains(body, "gx-01") {
+		t.Error("another account's usage shown")
+	}
+	if _, body = h.get("/settings/usage", globex); !strings.Contains(body, "77,777") || strings.Contains(body, "web-01") {
+		t.Error("Globex sees the wrong usage")
+	}
+}

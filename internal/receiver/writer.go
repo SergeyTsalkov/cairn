@@ -61,6 +61,10 @@ type row struct {
 	in     *intake
 	cfg    *intakeConfig
 	values []any
+	// For usage counts.
+	systemID int64
+	hour     time.Time
+	bytes    int
 }
 
 func (w *writer) run() {
@@ -159,13 +163,18 @@ func (w *writer) add(ev event) {
 	addr := ev.src.Addr().Unmap()
 	message := syslog.Clean(m.Message)
 	header, full := syslog.SplitRaw(ev.raw, message)
-	w.batch = append(w.batch, row{in: ev.in, cfg: ev.cfg, values: []any{
-		ev.received, int32(ev.cfg.KeepMonths), ev.cfg.AccountID, ev.cfg.ID, systemID,
-		netip.PrefixFrom(addr, addr.BitLen()), int32(ev.src.Port()),
-		header, full, int16(m.Facility), int16(m.Severity), int16(m.Version), eventTime,
-		nullable(m.Hostname), nullable(m.AppName), nullable(m.ProcID), nullable(m.MsgID), sd,
-		message,
-	}})
+	size := len(header) + len(message) // the original as stored
+	if full != nil {
+		size = len(*full)
+	}
+	w.batch = append(w.batch, row{in: ev.in, cfg: ev.cfg, systemID: systemID,
+		hour: ev.received.UTC().Truncate(time.Hour), bytes: size, values: []any{
+			ev.received, int32(ev.cfg.KeepMonths), ev.cfg.AccountID, ev.cfg.ID, systemID,
+			netip.PrefixFrom(addr, addr.BitLen()), int32(ev.src.Port()),
+			header, full, int16(m.Facility), int16(m.Severity), int16(m.Version), eventTime,
+			nullable(m.Hostname), nullable(m.AppName), nullable(m.ProcID), nullable(m.MsgID), sd,
+			message,
+		}})
 	if last, ok := w.pending[systemID]; !ok || ev.received.After(last) {
 		w.pending[systemID] = ev.received
 	}
@@ -334,10 +343,39 @@ func (w *writer) insert(batch []row) {
 	}
 }
 
+// copy stores the batch and adds it to the usage counts, together, so a
+// retried batch is never counted twice.
 func (w *writer) copy(ctx context.Context, batch []row) error {
-	_, err := w.r.db.CopyFrom(ctx, pgx.Identifier{"syslog_events"}, copyColumns,
-		pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) { return batch[i].values, nil }))
-	return err
+	type uk struct {
+		account, system int64
+		hour            time.Time
+	}
+	usage := map[uk][2]int64{}
+	for _, r := range batch {
+		k := uk{r.cfg.AccountID, r.systemID, r.hour}
+		u := usage[k]
+		usage[k] = [2]int64{u[0] + 1, u[1] + int64(r.bytes)}
+	}
+	var accounts, systems, events, bytes []int64
+	var hours []time.Time
+	for k, u := range usage {
+		accounts, systems, hours = append(accounts, k.account), append(systems, k.system), append(hours, k.hour)
+		events, bytes = append(events, u[0]), append(bytes, u[1])
+	}
+	return pgx.BeginFunc(ctx, w.r.db, func(tx pgx.Tx) error {
+		_, err := tx.CopyFrom(ctx, pgx.Identifier{"syslog_events"}, copyColumns,
+			pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) { return batch[i].values, nil }))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO usage_hourly (account_id, system_id, hour, events, bytes)
+			SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::timestamptz[], $4::bigint[], $5::bigint[])
+			ON CONFLICT (account_id, hour, system_id) DO UPDATE
+			   SET events = usage_hourly.events + excluded.events, bytes = usage_hourly.bytes + excluded.bytes`,
+			accounts, systems, hours, events, bytes)
+		return err
+	})
 }
 
 // writeLastSeen updates systems.last_seen_at, at most once a minute per system.

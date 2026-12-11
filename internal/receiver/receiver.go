@@ -328,6 +328,9 @@ func (r *Receiver) maintain(ctx context.Context) error {
 	for _, t := range res.Dropped {
 		log.Printf("dropped expired partition %s", t)
 	}
+	if _, err := r.db.Exec(ctx, `DELETE FROM usage_hourly WHERE hour < now() - interval '13 months'`); err != nil {
+		return fmt.Errorf("trimming usage counts: %w", err)
+	}
 	return nil
 }
 
