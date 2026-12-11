@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/logwatcher/logserver/internal/events"
 	"github.com/logwatcher/logserver/internal/partitions"
 	"github.com/logwatcher/logserver/internal/syslog"
 )
@@ -259,9 +261,28 @@ func (w *writer) lookupOrCreate(ctx context.Context, in *intake, name string) (i
 func (w *writer) flush() {
 	if len(w.batch) > 0 {
 		w.insert(w.batch)
+		w.notify(w.batch)
 		w.batch = w.batch[:0]
 	}
 	w.writeLastSeen()
+}
+
+// notify tells live viewers that new events are stored. It's best effort: if
+// it fails, viewers still catch up on their next periodic check.
+func (w *writer) notify(batch []row) {
+	seen := map[int64]bool{}
+	var ids []string
+	for _, r := range batch {
+		if !seen[r.in.AccountID] {
+			seen[r.in.AccountID] = true
+			ids = append(ids, strconv.FormatInt(r.in.AccountID, 10))
+		}
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	if _, err := w.r.db.Exec(ctx, `SELECT pg_notify($1, $2)`, events.NotifyChannel, strings.Join(ids, ",")); err != nil {
+		log.Printf("notifying live viewers: %v", err)
+	}
 }
 
 func (w *writer) insert(batch []row) {

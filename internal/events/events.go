@@ -1,0 +1,294 @@
+// Package events reads stored log events: filtered, newest first, with keyset
+// pagination on (received_at, id).
+package events
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/logwatcher/logserver/internal/query"
+	"github.com/logwatcher/logserver/internal/syslog"
+)
+
+type Event struct {
+	ID             int64
+	ReceivedAt     time.Time
+	Severity       int
+	Facility       int
+	SystemID       int64
+	System         string
+	Hostname       string
+	AppName        string
+	ProcID         string
+	MsgID          string
+	Message        string
+	Raw            string // the original message, reassembled
+	EventTime      *time.Time
+	SourceIP       string
+	SourcePort     int
+	Intake         string // "" if the intake has since been deleted
+	StructuredData []byte // JSON; nil if none
+}
+
+func (e Event) Cursor() Cursor { return Cursor{At: e.ReceivedAt, ID: e.ID} }
+
+// Cursor is a position in the newest-first ordering.
+type Cursor struct {
+	At time.Time
+	ID int64
+}
+
+// String encodes the cursor for URLs: "<unix microseconds>-<id>".
+func (c Cursor) String() string {
+	return fmt.Sprintf("%d-%d", c.At.UnixMicro(), c.ID)
+}
+
+func ParseCursor(s string) (Cursor, error) {
+	t, id, ok := strings.Cut(s, "-")
+	us, err1 := strconv.ParseInt(t, 10, 64)
+	n, err2 := strconv.ParseInt(id, 10, 64)
+	if !ok || err1 != nil || err2 != nil {
+		return Cursor{}, fmt.Errorf("invalid cursor %q", s)
+	}
+	return Cursor{At: time.UnixMicro(us), ID: n}, nil
+}
+
+// Filter selects events. AccountID is required; everything else is optional.
+type Filter struct {
+	AccountID int64
+	SystemID  int64 // 0 = any
+	GroupID   int64 // 0 = any
+	// Search is a parsed search query; nil matches everything.
+	Search query.Node
+	// From and To bound received_at: From <= received_at < To. Required, so
+	// queries only touch the partitions they need.
+	From, To time.Time
+}
+
+type Page struct {
+	Events   []Event // newest first
+	HasNewer bool
+	HasOlder bool
+}
+
+type Store struct {
+	db *pgxpool.Pool
+}
+
+func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db} }
+
+// where builds the WHERE clause for f; args are appended to. It looks up the
+// systems that host: search terms name. It fails for a search with a bad
+// value, such as severity:loud, or a database error.
+func (s *Store) where(ctx context.Context, f Filter, args *[]any) (string, error) {
+	arg := func(v any) string {
+		*args = append(*args, v)
+		return "$" + strconv.Itoa(len(*args))
+	}
+	conds := []string{
+		"e.account_id = " + arg(f.AccountID),
+		"e.received_at >= " + arg(f.From),
+		"e.received_at < " + arg(f.To),
+	}
+	if f.SystemID != 0 {
+		conds = append(conds, "e.system_id = "+arg(f.SystemID))
+	}
+	if f.GroupID != 0 {
+		conds = append(conds, "e.system_id IN (SELECT system_id FROM group_system WHERE group_id = "+arg(f.GroupID)+")")
+	}
+	if f.Search != nil {
+		hosts := func(pattern string) ([]int64, error) {
+			rows, err := s.db.Query(ctx, `SELECT id FROM systems WHERE account_id = $1 AND name ILIKE $2 ORDER BY id`,
+				f.AccountID, pattern)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, pgx.RowTo[int64])
+		}
+		cond, err := query.SQL(f.Search, arg, hosts)
+		if err != nil {
+			return "", err
+		}
+		conds = append(conds, cond)
+	}
+	return strings.Join(conds, " AND "), nil
+}
+
+const selectCols = `
+	SELECT e.id, e.received_at, e.severity, e.facility, e.system_id, s.name,
+	       coalesce(e.hostname, ''), coalesce(e.app_name, ''), coalesce(e.procid, ''), coalesce(e.msgid, ''),
+	       e.message, e.raw_header, e.raw_full, e.event_time, host(e.source_ip), coalesce(e.source_port, 0),
+	       coalesce(i.name, ''), e.structured_data
+	  FROM syslog_events e
+	  JOIN systems s ON s.id = e.system_id
+	  LEFT JOIN intakes i ON i.id = e.intake_id`
+
+// List returns up to limit events matching f. With before set, it returns
+// the events just older than before; with after set, those just newer than
+// after; with neither, the newest.
+func (s *Store) List(ctx context.Context, f Filter, before, after *Cursor, limit int) (*Page, error) {
+	var base []any
+	baseWhere, err := s.where(ctx, f, &base)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]any(nil), base...)
+	where := baseWhere
+	order := "DESC"
+	if after != nil {
+		order = "ASC"
+		args = append(args, after.At, after.ID)
+		where += fmt.Sprintf(" AND (e.received_at, e.id) > ($%d, $%d)", len(args)-1, len(args))
+	} else if before != nil {
+		args = append(args, before.At, before.ID)
+		where += fmt.Sprintf(" AND (e.received_at, e.id) < ($%d, $%d)", len(args)-1, len(args))
+	}
+	// One extra row tells whether there's more in this direction, which saves
+	// a query.
+	args = append(args, limit+1)
+	q := fmt.Sprintf("%s WHERE %s ORDER BY e.received_at %s, e.id %s LIMIT $%d",
+		selectCols, where, order, order, len(args))
+
+	rows, err := s.db.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := pgx.CollectRows(rows, scanEvent)
+	if err != nil {
+		return nil, err
+	}
+	more := len(evs) > limit
+	if more {
+		evs = evs[:limit]
+	}
+	if after != nil { // fetched oldest-first; display newest-first
+		for i, j := 0, len(evs)-1; i < j; i, j = i+1, j-1 {
+			evs[i], evs[j] = evs[j], evs[i]
+		}
+	}
+
+	p := &Page{Events: evs}
+	if len(evs) > 0 {
+		if after != nil {
+			p.HasNewer = more
+			p.HasOlder, err = s.exists(ctx, baseWhere, base, "<", evs[len(evs)-1].Cursor())
+		} else {
+			p.HasOlder = more
+			p.HasNewer, err = s.exists(ctx, baseWhere, base, ">", evs[0].Cursor())
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else if after != nil {
+		// Nothing newer than the cursor; there may still be older events.
+		p.HasOlder = true
+	}
+	return p, nil
+}
+
+// exists reports whether any event matching where lies beyond c, in the
+// direction op ("<" older, ">" newer).
+//
+// It asks for the nearest such event, in order, rather than using EXISTS:
+// without an ORDER BY, Postgres tends to gather every match of a common search
+// word through the trigram index (100 ms for 5M events), where walking the
+// time index from the cursor finds one at once. With the order it can choose
+// either way, and still picks the trigram index for rare words.
+func (s *Store) exists(ctx context.Context, where string, base []any, op string, c Cursor) (bool, error) {
+	args := append(append([]any(nil), base...), c.At, c.ID)
+	order := "DESC"
+	if op == ">" {
+		order = "ASC"
+	}
+	q := fmt.Sprintf(`SELECT 1 FROM syslog_events e WHERE %s AND (e.received_at, e.id) %s ($%d, $%d)
+		ORDER BY e.received_at %s, e.id %s LIMIT 1`, where, op, len(args)-1, len(args), order, order)
+	var one int
+	err := s.db.QueryRow(ctx, q, args...).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func scanEvent(row pgx.CollectableRow) (Event, error) {
+	var e Event
+	var header string
+	var full *string
+	err := row.Scan(&e.ID, &e.ReceivedAt, &e.Severity, &e.Facility, &e.SystemID, &e.System,
+		&e.Hostname, &e.AppName, &e.ProcID, &e.MsgID, &e.Message, &header, &full, &e.EventTime,
+		&e.SourceIP, &e.SourcePort, &e.Intake, &e.StructuredData)
+	e.Raw = syslog.JoinRaw(header, e.Message, full)
+	return e, err
+}
+
+func SeverityName(n int) string {
+	if n >= 0 && n < len(syslog.SeverityNames) {
+		return syslog.SeverityNames[n]
+	}
+	return strconv.Itoa(n)
+}
+
+func FacilityName(n int) string {
+	if n >= 0 && n < len(syslog.FacilityNames) {
+		return syslog.FacilityNames[n]
+	}
+	return strconv.Itoa(n)
+}
+
+// NotifyChannel is the Postgres channel the receiver notifies after storing
+// a batch of events. The payload lists the IDs of the accounts that got
+// events, comma separated, so the webapp wakes only the live views that care.
+const NotifyChannel = "syslog_events"
+
+// Since returns events matching f that were stored after the event at c,
+// oldest first, for live views. f's time range is replaced by one starting a
+// minute before c.
+//
+// It follows ids rather than times: the receiver has a single writer, so ids
+// increase in the order events are committed, and an event committed late
+// can't slip in behind the cursor. The minute of slack on received_at only
+// limits which partitions and index ranges are read.
+//
+// If more than limit events are waiting, it returns the newest limit of them
+// and skipped is true: events arrived faster than anyone could read them.
+func (s *Store) Since(ctx context.Context, f Filter, c Cursor, limit int) (evs []Event, skipped bool, err error) {
+	f.From = c.At.Add(-time.Minute)
+	f.To = time.Now().Add(time.Hour) // allow for clock differences between hosts
+	var args []any
+	where, err := s.where(ctx, f, &args)
+	if err != nil {
+		return nil, false, err
+	}
+	args = append(args, c.ID, limit+1)
+	q := fmt.Sprintf("%s WHERE %s AND e.id > $%d ORDER BY e.id LIMIT $%d", selectCols, where, len(args)-1, len(args))
+	rows, err := s.db.Query(ctx, q, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	if evs, err = pgx.CollectRows(rows, scanEvent); err != nil {
+		return nil, false, err
+	}
+	if len(evs) <= limit {
+		return evs, false, nil
+	}
+	// Too many: take the newest instead.
+	q = fmt.Sprintf("%s WHERE %s AND e.id > $%d ORDER BY e.id DESC LIMIT $%d", selectCols, where, len(args)-1, len(args))
+	args[len(args)-1] = limit
+	if rows, err = s.db.Query(ctx, q, args...); err != nil {
+		return nil, false, err
+	}
+	if evs, err = pgx.CollectRows(rows, scanEvent); err != nil {
+		return nil, false, err
+	}
+	for i, j := 0, len(evs)-1; i < j; i, j = i+1, j-1 {
+		evs[i], evs[j] = evs[j], evs[i]
+	}
+	return evs, true, nil
+}

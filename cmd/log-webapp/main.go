@@ -59,6 +59,9 @@ func main() {
 		SessionDuration: w.SessionDuration(),
 		SecureCookies:   w.SecureCookies(),
 		TrustedProxies:  w.TrustedProxies(),
+		// Ends live views when a shutdown signal arrives, so shutdown isn't
+		// held up by open streams.
+		Context: ctx,
 	})
 	if err != nil {
 		log.Fatal(err)

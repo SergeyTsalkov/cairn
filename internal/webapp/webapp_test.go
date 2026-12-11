@@ -27,11 +27,14 @@ type harness struct {
 	store *accounts.Store
 	codec *session.Codec
 	login *accounts.Login
+	stop  context.CancelFunc // ends live views, as at shutdown
 }
 
 func setup(t *testing.T) *harness {
 	pool := testdb.New(t)
-	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: 24 * time.Hour, Quiet: true})
+	life, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	app, err := New(pool, Options{SessionKey: testKey, SessionDuration: 24 * time.Hour, Quiet: true, Context: life})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +48,7 @@ func setup(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	codec, _ := session.NewCodec(testKey)
-	return &harness{t: t, app: app, store: store, codec: codec, login: l}
+	return &harness{t: t, app: app, store: store, codec: codec, login: l, stop: stop}
 }
 
 func (h *harness) do(req *http.Request, cookie string) (*http.Response, string) {

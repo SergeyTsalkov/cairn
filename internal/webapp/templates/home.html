@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1 class="h3 mb-4">{{.Login.AccountName}}</h1>
+<h1 class="display-6 mb-4">Dashboard <span class="text-body-secondary">— {{.Login.AccountName}}</span></h1>
 
 <div class="row g-3 mb-4">
   <div class="col-sm-4"><div class="card stat"><div class="card-body">
@@ -21,8 +21,8 @@
     <thead><tr><th>Name</th><th>Groups</th><th>IPs</th><th>Last seen</th></tr></thead>
     <tbody>
     {{range .Systems}}<tr>
-      <td class="font-monospace">{{.Name}}</td>
-      <td>{{.Groups}}</td>
+      <td class="font-monospace"><a href="/logs?system={{.Name}}">{{.Name}}</a></td>
+      <td>{{range $i, $g := .Groups}}{{if $i}}, {{end}}<a href="/logs?group={{$g}}">{{$g}}</a>{{end}}</td>
       <td class="font-monospace small">{{.IPs}}</td>
       <td class="small">{{if .LastSeen}}<span title="{{.SeenAt}}">{{.LastSeen}}</span>{{else}}<span class="text-body-secondary">never</span>{{end}}</td>
     </tr>{{end}}

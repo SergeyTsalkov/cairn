@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/logwatcher/logserver/internal/events"
 	"github.com/logwatcher/logserver/internal/testdb"
 )
 
@@ -227,5 +229,38 @@ func TestNoIntakes(t *testing.T) {
 	pool := testdb.New(t)
 	if err := New(pool, Options{}).Start(context.Background()); err == nil {
 		t.Fatal("Start with no intakes should fail")
+	}
+}
+
+// After storing a batch, the receiver notifies live viewers, naming the
+// accounts that got events.
+func TestNotifies(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := f.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `LISTEN `+events.NotifyChannel); err != nil {
+		t.Fatal(err)
+	}
+	_, stop := start(t, f.pool, 50*time.Millisecond)
+	defer stop()
+
+	sendUDP(t, f.udpPort, "<13>Dec  1 08:00:01 web-01 app: hello live viewers")
+	n, err := conn.Conn().WaitForNotification(ctx)
+	if err != nil {
+		t.Fatalf("no notification: %v", err)
+	}
+	if n.Payload != strconv.FormatInt(f.account, 10) {
+		t.Errorf("payload %q, want account %d", n.Payload, f.account)
+	}
+	// It came after the event was stored: a viewer woken by it finds the event.
+	var count int
+	f.pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE message = 'hello live viewers'`).Scan(&count)
+	if count != 1 {
+		t.Errorf("event not stored when notified: %d", count)
 	}
 }

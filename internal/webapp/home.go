@@ -10,7 +10,7 @@ import (
 
 type systemRow struct {
 	Name     string
-	Groups   string
+	Groups   []string
 	IPs      string
 	LastSeen string // relative, e.g. "3 min ago"; "" if never
 	SeenAt   string // absolute, in the viewer's timezone
@@ -35,9 +35,9 @@ func (s *Server) home(c fiber.Ctx) error {
 
 	rows, err := s.db.Query(ctx, `
 		SELECT s.name,
-		       coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.name)
+		       coalesce((SELECT array_agg(g.name ORDER BY g.name)
 		                   FROM group_system gs JOIN groups g ON g.id = gs.group_id
-		                  WHERE gs.system_id = s.id), ''),
+		                  WHERE gs.system_id = s.id), '{}'),
 		       coalesce((SELECT string_agg(host(ip), ', ' ORDER BY ip)
 		                   FROM system_ip WHERE system_id = s.id), ''),
 		       s.last_seen_at
@@ -91,7 +91,8 @@ func (s *Server) home(c fiber.Ctx) error {
 	}
 
 	return s.render(c, fiber.StatusOK, "home", fiber.Map{
-		"Title":   "Overview",
+		"Title":   "Dashboard",
+		"Nav":     "overview",
 		"Systems": systems,
 		"Intakes": intakes,
 		"Groups":  groups,

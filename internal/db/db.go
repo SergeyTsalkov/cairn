@@ -20,6 +20,12 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	// Pin sessions to UTC so timezone-less timestamps (e.g. goose's bookkeeping)
 	// mean the same thing regardless of the server's TimeZone setting.
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	// Always plan queries for their actual values. Prepared statements are
+	// cached, and after a few runs Postgres may switch to a generic plan that
+	// can't see the search text or severity; for searches that was up to
+	// 600x slower (a 2-letter word: 16 ms planned for it, 10 s generic).
+	// Planning these queries takes well under a millisecond.
+	cfg.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("db config: %w", err)

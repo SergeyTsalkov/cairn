@@ -1,39 +1,47 @@
 {{define "layout"}}<!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{with .Title}}{{.}} · {{end}}logserver</title>
-{{/* Runs before paint: picks light/dark to match the OS. */}}
-<script src="/static/app.js"></script>
-{{/* Bootstrap 5.3.9 from cdnjs. The integrity hash makes browsers refuse a modified file.
-     To upgrade, take the new URL and hash from https://cdnjs.com/libraries/bootstrap. */}}
+{{/* Bootstrap 5.3.9 and Bootstrap Icons 1.13.1 from cdnjs. The integrity hashes make
+     browsers refuse a modified file. To upgrade, take the new URL and hash from
+     https://cdnjs.com/libraries/bootstrap and https://cdnjs.com/libraries/bootstrap-icons. */}}
 <link rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.9/css/bootstrap.min.css"
       integrity="sha512-ZuV2yPmu5OcwTgfUHURSM2QYEMPA9UIPpMr/U9gJEdRB+1VcCJaUc/GJrO9WwZVNR3JB7mgzkRtRwor+BcaPAA=="
       crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.13.1/font/bootstrap-icons.min.css"
+      integrity="sha512-t7Few9xlddEmgd3oKZQahkNI4dS6l80+eGEzFQiqtyVYdvcSG2D3Iub77R20BdotfRPA9caaRkg1tyaJiPmO0g=="
+      crossorigin="anonymous" referrerpolicy="no-referrer">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+{{if eq .Nav "logs"}}<script src="/static/viewer.js" defer></script>{{end}}
 </head>
-<body class="d-flex flex-column min-vh-100"{{with .TZ}} data-tz="{{.}}"{{end}}>
-<nav class="navbar border-bottom bg-body-tertiary py-2">
-  <div class="container-xl">
-    <a class="navbar-brand font-monospace fw-semibold" href="/"><span class="text-primary">›</span> logserver</a>
-    {{with .Login}}
-    <div class="d-flex align-items-center gap-3 small">
-      <span class="badge text-bg-secondary fw-normal">{{.AccountName}}</span>
-      <span class="text-body-secondary d-none d-sm-inline">{{.Email}}</span>
-      <form method="post" action="/logout" class="m-0">
-        <button type="submit" class="btn btn-sm btn-outline-secondary">Log out</button>
+<body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}>
+<nav class="topbar">
+  <a class="brand" href="/"><span class="brand-mark">›</span>logserver</a>
+  {{with .Login}}
+  <ul class="topnav">
+    <li><a href="/"{{if eq $.Nav "overview"}} class="active"{{end}}>Dashboard</a></li>
+    <li><a href="/logs"{{if eq $.Nav "logs"}} class="active"{{end}}>Events</a></li>
+    <li class="account" title="{{.Email}}"><span>{{.AccountName}}</span></li>
+    <li>
+      <form method="post" action="/logout">
+        <button type="submit" title="Log out ({{.Email}})" aria-label="Log out"><i class="bi bi-box-arrow-right"></i></button>
       </form>
-    </div>
-    {{end}}
-  </div>
+    </li>
+  </ul>
+  {{end}}
 </nav>
-<main class="container-xl py-4 flex-grow-1">
+{{if eq .Nav "logs"}}
+{{template "content" .}}
+{{else}}
+<main class="container-xl py-4">
 {{template "content" .}}
 </main>
-{{with .TZ}}
-<footer class="container-xl pb-3 small text-body-secondary">Times shown in {{.}}.</footer>
+{{with .TZ}}<footer class="container-xl pb-3 small text-body-secondary">Times shown in {{.}}.</footer>{{end}}
 {{end}}
 </body>
 </html>{{end}}

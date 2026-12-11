@@ -1,0 +1,130 @@
+{{define "content"}}
+<main class="stream" id="stream" data-bs-theme="dark"{{with .LiveURL}} data-live="{{.}}"{{end}}>
+  {{range .Problems}}<div class="stream-note"><i class="bi bi-exclamation-triangle"></i> {{.}}</div>{{end}}
+  {{with .SearchError}}<div class="stream-note"><i class="bi bi-exclamation-triangle"></i> Couldn't run that search: {{.}}</div>{{end}}
+
+  {{template "chunk" .}}
+
+  {{if and (not .Events) (not .SearchError)}}
+  <div class="stream-empty">
+    No events{{with .Params.Q}} matching <code>{{.}}</code>{{end}}{{if .Paged}} on this page{{end}}
+    for {{if .Params.System}}{{.Params.System}}{{else if .Params.Group}}group {{.Params.Group}}{{else}}any system{{end}}
+    in the {{.Range.Label | lower}}{{with .UntilLabel}} before {{.}}{{end}}.
+    {{if .Params.Q}}<div class="mt-2"><a href="{{.ClearQURL}}">Clear the search</a>{{if ne .Range.Key "1y"}} or look further back with the <i class="bi bi-clock"></i> button{{end}}.</div>{{end}}
+  </div>
+  {{end}}
+</main>
+{{template "bottombar" .}}
+{{end}}
+
+{{/* chunk is one batch of events with its paging links. It's also served alone
+     (frag=1) to the viewer script, which takes the events and the link it needs. */}}
+{{define "chunk"}}
+  {{if .OlderURL}}
+  <a class="stream-more" data-pager="older" href="{{.OlderURL}}"><i class="bi bi-chevron-up"></i> Older events</a>
+  {{else if .Events}}
+  <div class="stream-edge">Nothing older in the {{.Range.Label | lower}}{{with .UntilLabel}} before {{.}}{{end}}.</div>
+  {{end}}
+
+  {{template "evs" .Events}}
+
+  {{if .NewerURL}}
+  <a class="stream-more" data-pager="newer" href="{{.NewerURL}}"><i class="bi bi-chevron-down"></i> Newer events</a>
+  {{end}}
+{{end}}
+
+{{define "bottombar"}}
+<form class="bottombar" method="get" action="/logs">
+  {{with .Params.System}}<input type="hidden" name="system" value="{{.}}">{{end}}
+  {{with .Params.Group}}<input type="hidden" name="group" value="{{.}}">{{end}}
+
+  <div class="bar-search">
+    <i class="bi bi-search"></i>
+    <input type="search" name="q" value="{{.Params.Q}}" placeholder='Example: "access denied" 1.2.3.4 -sshd'
+           aria-label="Search" autocomplete="off" spellcheck="false"{{if .SearchError}} class="bad"{{end}}>
+    <details class="pop bar-help">
+      <summary title="Search help" aria-label="Search help"><i class="bi bi-question-circle"></i></summary>
+      <div class="pop-panel pop-help">
+        <table>
+          <tr><td><code>access denied</code></td><td>both words, anywhere in the message or program</td></tr>
+          <tr><td><code>"access denied"</code></td><td>the exact phrase (<code>'single quotes'</code> too)</td></tr>
+          <tr><td><code>-sshd</code></td><td>without the word (or <code>NOT sshd</code>)</td></tr>
+          <tr><td><code>sshd OR cron</code></td><td>either one</td></tr>
+          <tr><td><code>(sshd OR cron) -root</code></td><td>parentheses group terms</td></tr>
+          <tr><td><code>host:web-01</code></td><td>that system; <code>host:web-*</code> for a wildcard</td></tr>
+          <tr><td><code>program:sshd</code></td><td>that program exactly; <code>*</code> wildcards work</td></tr>
+          <tr><td><code>message:"login failed"</code></td><td>only in the message text</td></tr>
+          <tr><td><code>severity:err</code></td><td>err or worse: emerg, alert, crit, err, warning, notice, info, debug</td></tr>
+          <tr><td><code>facility:auth</code></td><td>that facility, e.g. kern, daemon, local0</td></tr>
+        </table>
+        <div class="pop-note">Case doesn't matter. Words match inside longer words, so <code>10.1.2.3</code> also finds 10.1.2.30. Searches cover the time range set with the <i class="bi bi-clock"></i> button, 30 days by default.</div>
+      </div>
+    </details>
+    <button type="submit">Search</button>
+  </div>
+
+  <details class="pop bar-systems">
+    <summary class="bar-btn" title="Choose systems"><i class="bi bi-grid-fill"></i> <span>{{.PickLabel}}</span></summary>
+    <div class="pop-panel">
+      <a href="{{.PickAll.URL}}"{{if .PickAll.Active}} class="active"{{end}}><i class="bi bi-grid-fill"></i> All Systems</a>
+      {{if .PickGroups}}<div class="pop-head">Groups</div>{{end}}
+      {{range .PickGroups}}<a href="{{.URL}}"{{if .Active}} class="active"{{end}}><i class="bi bi-collection"></i> {{.Name}}</a>{{end}}
+      {{if .PickSystems}}<div class="pop-head">Systems</div>{{end}}
+      {{range .PickSystems}}<a href="{{.URL}}"{{if .Active}} class="active"{{end}}><i class="bi bi-hdd"></i> {{.Name}}</a>{{end}}
+    </div>
+  </details>
+
+  <details class="pop bar-time">
+    <summary class="bar-btn bar-icon{{if or .Params.Until .Params.Range}} on{{end}}" title="Time"><i class="bi bi-clock"></i></summary>
+    <div class="pop-panel pop-form">
+      <label for="f-until">Show events up to</label>
+      <input type="datetime-local" class="form-control form-control-sm" id="f-until" name="until" value="{{.Params.Until}}">
+      <label for="f-range">Looking back</label>
+      <select class="form-select form-select-sm" id="f-range" name="range">
+        {{range .Ranges}}<option value="{{.Key}}"{{if eq .Key $.Range.Key}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      <div class="d-flex gap-2 mt-3">
+        <button type="submit" class="btn btn-sm btn-primary">Go</button>
+        <a class="btn btn-sm btn-outline-secondary" href="{{.ClearURL}}">Clear</a>
+      </div>
+      {{with $.TZ}}<div class="pop-note">Times are in {{.}}.</div>{{end}}
+    </div>
+  </details>
+
+  <div class="bar-blue">
+    <a class="bar-live" id="live-toggle" data-pager="latest" href="{{.LatestURL}}" title="Jump to the latest events"><i class="bi bi-arrow-down-circle"></i><span>Latest</span></a>
+  </div>
+</form>
+{{end}}
+
+{{/* evs is the stream's events, oldest first. */}}
+{{define "evs"}}
+{{range .}}
+  <details class="ev" data-cursor="{{.Cursor}}">
+    <summary><span class="t" title="{{.Time}}">{{.Short}}</span> <a class="h" href="{{.SystemURL}}">{{.System}}</a> {{if .ProgramURL}}<a class="p" href="{{.ProgramURL}}">{{.AppName}}:</a> {{end}}<span class="m">{{range .Parts}}{{if .URL}}<a class="ip" href="{{.URL}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span></summary>
+    <div class="ev-detail">
+      <pre class="raw">{{.Raw}}</pre>
+      <dl>
+        <dt>Received</dt><dd>{{.Time}}</dd>
+        {{with .SentAt}}<dt>Sender's time</dt><dd>{{.}}</dd>{{end}}
+        <dt>System</dt><dd><a href="{{.SystemURL}}">{{.System}}</a>{{if and .Hostname (ne .Hostname .System)}} (hostname {{.Hostname}}){{end}}</dd>
+        <dt>Source</dt><dd>{{.SourceIP}}{{if .SourcePort}}:{{.SourcePort}}{{end}}</dd>
+        <dt>Intake</dt><dd>{{if .Intake}}{{.Intake}}{{else}}(deleted){{end}}</dd>
+        <dt>Facility</dt><dd>{{.FacName}}</dd>
+        <dt>Severity</dt><dd>{{.SevName}}</dd>
+        {{with .ProcID}}<dt>Process ID</dt><dd>{{.}}</dd>{{end}}
+        {{with .MsgID}}<dt>Message ID</dt><dd>{{.}}</dd>{{end}}
+        {{with .SD}}<dt>Structured data</dt><dd><pre class="sd">{{.}}</pre></dd>{{end}}
+      </dl>
+      <a href="{{.ContextURL}}">Show {{.System}} around this time</a>
+    </div>
+  </details>
+  {{end}}
+{{end}}
+
+{{/* live is one update of a live view: new events, after a note if some were
+     skipped because they arrived faster than anyone could read them. */}}
+{{define "live"}}
+{{if .Skipped}}<div class="stream-skip"><i class="bi bi-fast-forward"></i> Events arrived faster than they can be shown, so some were skipped. Pause, or narrow the view with a search, to see them all.</div>{{end}}
+{{template "evs" .Events}}
+{{end}}

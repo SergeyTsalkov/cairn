@@ -38,6 +38,9 @@ type Options struct {
 	TrustedProxies []string
 	// Quiet disables request logging (for tests).
 	Quiet bool
+	// Context ends live views and their database listener when it's done; cancel
+	// it before shutting the app down. Nil means they run until the process ends.
+	Context context.Context
 }
 
 type Server struct {
@@ -46,6 +49,8 @@ type Server struct {
 	codec    *session.Codec
 	opts     Options
 	pages    map[string]*template.Template
+	ctx      context.Context // the server's lifetime
+	hub      *hub
 }
 
 func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
@@ -57,13 +62,20 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s := &Server{
 		db:       db,
 		accounts: accounts.NewStore(db),
 		codec:    codec,
 		opts:     opts,
 		pages:    pages,
+		ctx:      ctx,
+		hub:      newHub(db),
 	}
+	go s.hub.run(ctx)
 
 	cfg := fiber.Config{
 		AppName: "log-webapp",
@@ -99,13 +111,17 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	// Pages that need a login list s.requireLogin explicitly. (A prefix group
 	// would also wrap every route registered after it, including public ones.)
 	app.Get("/", s.requireLogin, s.home)
+	app.Get("/logs", s.requireLogin, s.logs)
+	app.Get("/logs/live", s.requireLogin, s.live)
 	app.Post("/session/tz", s.requireLogin, s.setTimezone)
 
 	return app, nil
 }
 
 func parseTemplates() (map[string]*template.Template, error) {
-	layout, err := template.ParseFS(templateFS, "templates/layout.html")
+	layout, err := template.New("layout.html").Funcs(template.FuncMap{
+		"lower": strings.ToLower,
+	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +146,12 @@ func parseTemplates() (map[string]*template.Template, error) {
 
 // render executes a page template inside the layout.
 func (s *Server) render(c fiber.Ctx, status int, page string, data fiber.Map) error {
+	return s.renderPart(c, status, page, "layout", data)
+}
+
+// renderPart renders one named template of a page, e.g. a fragment that the
+// page's script fetches, rather than the whole page.
+func (s *Server) renderPart(c fiber.Ctx, status int, page, part string, data fiber.Map) error {
 	if data == nil {
 		data = fiber.Map{}
 	}
@@ -138,7 +160,7 @@ func (s *Server) render(c fiber.Ctx, status int, page string, data fiber.Map) er
 		data["TZ"] = s.location(c).String()
 	}
 	var buf bytes.Buffer
-	if err := s.pages[page].ExecuteTemplate(&buf, "layout", data); err != nil {
+	if err := s.pages[page].ExecuteTemplate(&buf, part, data); err != nil {
 		return err
 	}
 	c.Type("html", "utf-8")
@@ -159,7 +181,7 @@ const cdn = "https://cdnjs.cloudflare.com"
 
 func securityHeaders(c fiber.Ctx) error {
 	c.Set("Content-Security-Policy", "default-src 'self'; "+
-		"style-src 'self' "+cdn+"; script-src 'self' "+cdn+"; "+
+		"style-src 'self' "+cdn+"; script-src 'self' "+cdn+"; font-src "+cdn+"; "+
 		"img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Referrer-Policy", "same-origin")
