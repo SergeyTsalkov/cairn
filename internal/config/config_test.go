@@ -1,0 +1,100 @@
+package config
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+const minimal = `
+[database]
+host = "/tmp"
+user = "me"
+db = "logs"
+`
+
+func TestDefaults(t *testing.T) {
+	c, err := Parse([]byte(minimal), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Database.Port != 5432 || c.Database.SSLMode != "disable" {
+		t.Errorf("database defaults: %+v", c.Database)
+	}
+	if c.Webapp.Listen != "127.0.0.1:8080" || c.Webapp.SessionHours != 168 {
+		t.Errorf("webapp defaults: %+v", c.Webapp)
+	}
+	if c.Webapp.SecureCookies() || c.Webapp.TrustedProxies() != nil {
+		t.Error("plain HTTP mode should not use secure cookies or trust proxies")
+	}
+	if a, _ := c.Webapp.ConnectionAllowlist(); a != nil {
+		t.Error("no allowlist configured, but got one")
+	}
+	if c.Receiver.Bind != "0.0.0.0" || c.Receiver.LegacyTimezone != "Local" {
+		t.Errorf("receiver defaults: %+v", c.Receiver)
+	}
+	if dsn := c.Database.DSN(); dsn != "postgres://me:@/logs?host=%2Ftmp&port=5432&sslmode=disable" {
+		t.Errorf("DSN = %s", dsn)
+	}
+}
+
+func TestUnknownKeyRejected(t *testing.T) {
+	_, err := Parse([]byte(minimal+"\n[webapp]\nsesion_key = \"x\"\n"), "test")
+	if err == nil || !strings.Contains(err.Error(), "sesion_key") {
+		t.Fatalf("typo not reported: %v", err)
+	}
+}
+
+func TestMissingRequired(t *testing.T) {
+	_, err := Parse([]byte("[database]\nhost = \"x\"\n"), "test")
+	if err == nil || !strings.Contains(err.Error(), "database.user") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTLSPair(t *testing.T) {
+	_, err := Parse([]byte(minimal+"\n[webapp]\ntls_cert = \"a.pem\"\n"), "test")
+	if err == nil {
+		t.Fatal("tls_cert without tls_key accepted")
+	}
+}
+
+func TestCloudflareMode(t *testing.T) {
+	c, err := Parse([]byte(minimal+`
+[webapp]
+behind_cloudflare = true
+allowed_ips = ["127.0.0.1"]
+`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Webapp.SecureCookies() {
+		t.Error("Cloudflare mode should use secure cookies")
+	}
+	a, err := c.Webapp.ConnectionAllowlist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"104.16.0.1": true, "127.0.0.1": true, "8.8.8.8": false} {
+		if a.Contains(netip.MustParseAddr(ip)) != want {
+			t.Errorf("allowlist %s: want %v", ip, want)
+		}
+	}
+	for _, p := range c.Webapp.TrustedProxies() {
+		if p == "127.0.0.1" {
+			t.Error("allowed_ips must not become trusted proxies")
+		}
+	}
+}
+
+func TestBadAllowedIP(t *testing.T) {
+	if _, err := Parse([]byte(minimal+"\n[webapp]\nallowed_ips = [\"nope\"]\n"), "test"); err == nil {
+		t.Fatal("invalid allowed_ips entry accepted")
+	}
+}
+
+func TestBadLegacyTimezone(t *testing.T) {
+	if _, err := Parse([]byte(minimal+"\n[receiver]\nlegacy_timezone = \"Mars/Base\"\n"), "test"); err == nil {
+		t.Fatal("invalid legacy_timezone accepted")
+	}
+}

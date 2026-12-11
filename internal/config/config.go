@@ -1,0 +1,204 @@
+// Package config loads the shared TOML config file used by all logserver binaries.
+package config
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/logwatcher/logserver/internal/cloudflare"
+	"github.com/logwatcher/logserver/internal/netfilter"
+)
+
+type Config struct {
+	Database Database `toml:"database"`
+	Webapp   Webapp   `toml:"webapp"`
+	Receiver Receiver `toml:"receiver"`
+}
+
+type Receiver struct {
+	// Bind is the address intakes listen on. Default "0.0.0.0" (all IPv4);
+	// use "::" for IPv4 and IPv6.
+	Bind string `toml:"bind"`
+	// LegacyTimezone interprets RFC 3164 timestamps, which carry no timezone.
+	// An IANA name like "America/Chicago", or "Local" (the default) for the
+	// server's timezone.
+	LegacyTimezone string `toml:"legacy_timezone"`
+}
+
+// Location returns the timezone for legacy timestamps.
+func (r Receiver) Location() (*time.Location, error) {
+	return time.LoadLocation(r.LegacyTimezone)
+}
+
+type Database struct {
+	Host     string `toml:"host"`
+	Port     int    `toml:"port"`
+	User     string `toml:"user"`
+	Password string `toml:"password"`
+	DB       string `toml:"db"`
+	SSLMode  string `toml:"sslmode"`
+}
+
+type Webapp struct {
+	// Listen is the address the HTTP server binds to, e.g. "127.0.0.1:8080".
+	Listen string `toml:"listen"`
+	// SessionKey is a base64-encoded 32-byte key used to encrypt session cookies.
+	// Generate one with `logctl gen-key`. Changing it logs everyone out.
+	SessionKey string `toml:"session_key"`
+	// SessionHours is how long a login lasts without activity.
+	SessionHours int `toml:"session_hours"`
+	// TLSCert and TLSKey are PEM files (e.g. a Cloudflare origin certificate).
+	// When both are set the webapp serves HTTPS; otherwise plain HTTP.
+	TLSCert string `toml:"tls_cert"`
+	TLSKey  string `toml:"tls_key"`
+	// BehindCloudflare refuses connections from anything but Cloudflare's IPs
+	// (plus AllowedIPs), and takes the client IP from CF-Connecting-IP.
+	BehindCloudflare bool `toml:"behind_cloudflare"`
+	// AllowedIPs are extra IPs/CIDRs allowed to connect. In Cloudflare mode
+	// they're added to Cloudflare's ranges; otherwise, if non-empty, only these
+	// may connect.
+	AllowedIPs []string `toml:"allowed_ips"`
+}
+
+// Load reads and validates the config file at path, filling in defaults.
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(b, path)
+}
+
+// Parse validates config bytes; name is used in error messages.
+func Parse(b []byte, name string) (*Config, error) {
+	var c Config
+	dec := toml.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields() // catch typos like "sesion_key"
+	if err := dec.Decode(&c); err != nil {
+		var sm *toml.StrictMissingError
+		if errors.As(err, &sm) {
+			return nil, fmt.Errorf("%s: unknown setting(s):\n%s", name, sm.String())
+		}
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
+	d := &c.Database
+	var missing []string
+	if d.Host == "" {
+		missing = append(missing, "database.host")
+	}
+	if d.User == "" {
+		missing = append(missing, "database.user")
+	}
+	if d.DB == "" {
+		missing = append(missing, "database.db")
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%s is missing required settings: %v", name, missing)
+	}
+	if d.Port == 0 {
+		d.Port = 5432
+	}
+	if d.SSLMode == "" {
+		d.SSLMode = "disable"
+	}
+
+	w := &c.Webapp
+	if w.Listen == "" {
+		w.Listen = "127.0.0.1:8080"
+	}
+	if w.SessionHours == 0 {
+		w.SessionHours = 24 * 7
+	}
+	if (w.TLSCert == "") != (w.TLSKey == "") {
+		return nil, fmt.Errorf("%s: webapp.tls_cert and webapp.tls_key must be set together", name)
+	}
+	if _, err := netfilter.Parse(w.AllowedIPs); err != nil {
+		return nil, fmt.Errorf("%s: webapp.allowed_ips: %w", name, err)
+	}
+
+	r := &c.Receiver
+	if r.Bind == "" {
+		r.Bind = "0.0.0.0"
+	}
+	if r.LegacyTimezone == "" {
+		r.LegacyTimezone = "Local"
+	}
+	if _, err := r.Location(); err != nil {
+		return nil, fmt.Errorf("%s: receiver.legacy_timezone: %w", name, err)
+	}
+	return &c, nil
+}
+
+// DSN returns a postgres:// connection URL. Using URL form avoids quoting
+// problems with spaces or quotes in passwords.
+func (d Database) DSN() string {
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(d.User, d.Password),
+		Path:   "/" + d.DB,
+	}
+	q := url.Values{"sslmode": {d.SSLMode}}
+	if len(d.Host) > 0 && d.Host[0] == '/' {
+		// Unix socket directory.
+		q.Set("host", d.Host)
+		q.Set("port", fmt.Sprint(d.Port))
+	} else {
+		u.Host = fmt.Sprintf("%s:%d", d.Host, d.Port)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// SessionKeyBytes decodes and validates the session key.
+func (w Webapp) SessionKeyBytes() ([]byte, error) {
+	if w.SessionKey == "" {
+		return nil, fmt.Errorf("webapp.session_key is not set (generate one with `logctl gen-key`)")
+	}
+	k, err := base64.StdEncoding.DecodeString(w.SessionKey)
+	if err != nil {
+		return nil, fmt.Errorf("webapp.session_key is not valid base64: %w", err)
+	}
+	if len(k) != 32 {
+		return nil, fmt.Errorf("webapp.session_key must decode to 32 bytes, got %d", len(k))
+	}
+	return k, nil
+}
+
+func (w Webapp) SessionDuration() time.Duration {
+	return time.Duration(w.SessionHours) * time.Hour
+}
+
+func (w Webapp) TLS() bool { return w.TLSCert != "" }
+
+// SecureCookies is true whenever browsers reach us over HTTPS: either we
+// terminate TLS, or Cloudflare does.
+func (w Webapp) SecureCookies() bool { return w.TLS() || w.BehindCloudflare }
+
+// ConnectionAllowlist returns the IPs allowed to connect, or nil for "anyone".
+func (w Webapp) ConnectionAllowlist() (*netfilter.Allowlist, error) {
+	entries := append([]string{}, w.AllowedIPs...)
+	if w.BehindCloudflare {
+		entries = append(entries, cloudflare.Ranges()...)
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	return netfilter.Parse(entries)
+}
+
+// TrustedProxies are the peers whose CF-Connecting-IP header is believed.
+// Only Cloudflare's own ranges qualify, never AllowedIPs.
+func (w Webapp) TrustedProxies() []string {
+	if !w.BehindCloudflare {
+		return nil
+	}
+	return cloudflare.Ranges()
+}

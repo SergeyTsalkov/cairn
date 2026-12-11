@@ -1,0 +1,186 @@
+// Package webapp is the HTTP front end: login, and (later) log viewing and search.
+package webapp
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"html/template"
+	"io/fs"
+	"net/url"
+	"strings"
+	"time"
+	_ "time/tzdata" // timezone names work even on hosts without tzdata installed
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/logger"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/gofiber/fiber/v3/middleware/static"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/logwatcher/logserver/internal/accounts"
+	"github.com/logwatcher/logserver/internal/session"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+type Options struct {
+	SessionKey      []byte
+	SessionDuration time.Duration
+	SecureCookies   bool
+	// TrustedProxies are CIDRs whose CF-Connecting-IP header is believed as the
+	// client address (Cloudflare's ranges, in Cloudflare mode). Empty: use the
+	// TCP peer address.
+	TrustedProxies []string
+	// Quiet disables request logging (for tests).
+	Quiet bool
+}
+
+type Server struct {
+	db       *pgxpool.Pool
+	accounts *accounts.Store
+	codec    *session.Codec
+	opts     Options
+	pages    map[string]*template.Template
+}
+
+func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
+	codec, err := session.NewCodec(opts.SessionKey)
+	if err != nil {
+		return nil, err
+	}
+	pages, err := parseTemplates()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		db:       db,
+		accounts: accounts.NewStore(db),
+		codec:    codec,
+		opts:     opts,
+		pages:    pages,
+	}
+
+	cfg := fiber.Config{
+		AppName: "log-webapp",
+		// fasthttp reuses request buffers; make strings from requests safe to keep.
+		Immutable: true,
+	}
+	if len(opts.TrustedProxies) > 0 {
+		cfg.ProxyHeader = "CF-Connecting-IP"
+		cfg.TrustProxy = true
+		cfg.TrustProxyConfig = fiber.TrustProxyConfig{Proxies: opts.TrustedProxies}
+		cfg.EnableIPValidation = true
+	}
+	app := fiber.New(cfg)
+	app.Use(recover.New())
+	if !opts.Quiet {
+		app.Use(logger.New(logger.Config{
+			Format: "${time} ${ip} ${status} ${method} ${path} ${latency}\n",
+		}))
+	}
+	app.Use(securityHeaders, sameOriginPosts)
+
+	sub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	app.Get("/static*", static.New("", static.Config{FS: sub, MaxAge: 3600}))
+	app.Get("/healthz", s.healthz)
+
+	app.Get("/login", s.loginForm)
+	app.Post("/login", loginLimiter(), s.login)
+	app.Post("/logout", s.logout)
+
+	// Pages that need a login list s.requireLogin explicitly. (A prefix group
+	// would also wrap every route registered after it, including public ones.)
+	app.Get("/", s.requireLogin, s.home)
+	app.Post("/session/tz", s.requireLogin, s.setTimezone)
+
+	return app, nil
+}
+
+func parseTemplates() (map[string]*template.Template, error) {
+	layout, err := template.ParseFS(templateFS, "templates/layout.html")
+	if err != nil {
+		return nil, err
+	}
+	names, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	pages := map[string]*template.Template{}
+	for _, n := range names {
+		base := strings.TrimSuffix(strings.TrimPrefix(n, "templates/"), ".html")
+		if base == "layout" {
+			continue
+		}
+		t, err := template.Must(layout.Clone()).ParseFS(templateFS, n)
+		if err != nil {
+			return nil, err
+		}
+		pages[base] = t
+	}
+	return pages, nil
+}
+
+// render executes a page template inside the layout.
+func (s *Server) render(c fiber.Ctx, status int, page string, data fiber.Map) error {
+	if data == nil {
+		data = fiber.Map{}
+	}
+	if l, ok := c.Locals(loginKey).(*accounts.Login); ok {
+		data["Login"] = l
+		data["TZ"] = s.location(c).String()
+	}
+	var buf bytes.Buffer
+	if err := s.pages[page].ExecuteTemplate(&buf, "layout", data); err != nil {
+		return err
+	}
+	c.Type("html", "utf-8")
+	return c.Status(status).Send(buf.Bytes())
+}
+
+func (s *Server) healthz(c fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.Ping(ctx); err != nil {
+		return c.Status(fiber.StatusServiceUnavailable).SendString("db unavailable")
+	}
+	return c.SendString("ok")
+}
+
+// cdn is where Bootstrap is loaded from; templates pin exact files with SRI hashes.
+const cdn = "https://cdnjs.cloudflare.com"
+
+func securityHeaders(c fiber.Ctx) error {
+	c.Set("Content-Security-Policy", "default-src 'self'; "+
+		"style-src 'self' "+cdn+"; script-src 'self' "+cdn+"; "+
+		"img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Referrer-Policy", "same-origin")
+	return c.Next()
+}
+
+// sameOriginPosts rejects state-changing requests that a browser says came from
+// another site. Together with SameSite=Lax cookies this covers CSRF without tokens.
+func sameOriginPosts(c fiber.Ctx) error {
+	switch c.Method() {
+	case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
+		return c.Next()
+	}
+	if site := c.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return c.Status(fiber.StatusForbidden).SendString("cross-site request refused")
+	}
+	if origin := c.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host != c.Host() {
+			return c.Status(fiber.StatusForbidden).SendString("cross-origin request refused")
+		}
+	}
+	return c.Next()
+}

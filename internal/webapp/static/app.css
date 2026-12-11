@@ -1,0 +1,5 @@
+/* Small adjustments on top of Bootstrap. */
+.table > :not(caption) > * > * { padding-left: .75rem; padding-right: .75rem; }
+.table thead th { font-weight: 600; font-size: .8rem; text-transform: uppercase;
+                  letter-spacing: .03em; color: var(--bs-secondary-color); }
+.card-header { background: transparent; }

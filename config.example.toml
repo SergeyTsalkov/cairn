@@ -1,0 +1,40 @@
+# logserver configuration, shared by log-webapp, log-receiver and logctl.
+
+[database]
+host = "localhost"        # or a Unix socket directory, e.g. "/var/run/postgresql"
+port = 5432
+user = "logserver"
+password = "change-me"
+db = "logserver"
+sslmode = "disable"
+
+[webapp]
+listen = "127.0.0.1:8080"
+# Encrypts session cookies. Generate with: logctl gen-key
+# Changing it logs everyone out.
+session_key = ""
+# A login expires after this many hours without activity.
+session_hours = 168
+
+# HTTPS: set both to PEM files (e.g. a Cloudflare origin certificate) to serve
+# HTTPS; leave empty for plain HTTP.
+tls_cert = ""
+tls_key = ""
+
+# Cloudflare mode: refuse connections from anything except Cloudflare's IP
+# ranges (built in; see internal/cloudflare) plus allowed_ips, and take the
+# client's IP from the CF-Connecting-IP header for logging and rate limiting.
+behind_cloudflare = false
+
+# Extra IPs/CIDRs allowed to connect, e.g. ["127.0.0.1", "::1"] for local
+# health checks. Without Cloudflare mode, a non-empty list means only these
+# may connect.
+allowed_ips = []
+
+[receiver]
+# Address intakes listen on: "0.0.0.0" for all IPv4 interfaces, "::" for
+# IPv4 and IPv6. Ports below 1024 (like 514) need root or CAP_NET_BIND_SERVICE.
+bind = "0.0.0.0"
+# Timezone for RFC 3164 timestamps, which don't say what timezone they're in:
+# an IANA name like "America/Chicago", or "Local" for this server's timezone.
+legacy_timezone = "Local"

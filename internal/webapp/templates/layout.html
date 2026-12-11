@@ -1,0 +1,39 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{with .Title}}{{.}} · {{end}}logserver</title>
+{{/* Runs before paint: picks light/dark to match the OS. */}}
+<script src="/static/app.js"></script>
+{{/* Bootstrap 5.3.9 from cdnjs. The integrity hash makes browsers refuse a modified file.
+     To upgrade, take the new URL and hash from https://cdnjs.com/libraries/bootstrap. */}}
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.9/css/bootstrap.min.css"
+      integrity="sha512-ZuV2yPmu5OcwTgfUHURSM2QYEMPA9UIPpMr/U9gJEdRB+1VcCJaUc/GJrO9WwZVNR3JB7mgzkRtRwor+BcaPAA=="
+      crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="d-flex flex-column min-vh-100"{{with .TZ}} data-tz="{{.}}"{{end}}>
+<nav class="navbar border-bottom bg-body-tertiary py-2">
+  <div class="container-xl">
+    <a class="navbar-brand font-monospace fw-semibold" href="/"><span class="text-primary">›</span> logserver</a>
+    {{with .Login}}
+    <div class="d-flex align-items-center gap-3 small">
+      <span class="badge text-bg-secondary fw-normal">{{.AccountName}}</span>
+      <span class="text-body-secondary d-none d-sm-inline">{{.Email}}</span>
+      <form method="post" action="/logout" class="m-0">
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Log out</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
+</nav>
+<main class="container-xl py-4 flex-grow-1">
+{{template "content" .}}
+</main>
+{{with .TZ}}
+<footer class="container-xl pb-3 small text-body-secondary">Times shown in {{.}}.</footer>
+{{end}}
+</body>
+</html>{{end}}

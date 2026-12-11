@@ -1,0 +1,28 @@
+{{define "content"}}
+<div class="row justify-content-center pt-5">
+  <div class="col-sm-8 col-md-6 col-lg-4">
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+        <h1 class="h4 mb-4">Log in</h1>
+        {{with .Error}}<div class="alert alert-danger py-2" role="alert">{{.}}</div>{{end}}
+        <form method="post" action="/login">
+          <div class="mb-3">
+            <label for="email" class="form-label">Email</label>
+            <input type="email" class="form-control" id="email" name="email" value="{{.Email}}"
+                   autocomplete="username" required {{if not .Email}}autofocus{{end}}>
+          </div>
+          <div class="mb-4">
+            <label for="password" class="form-label">Password</label>
+            <input type="password" class="form-control" id="password" name="password"
+                   autocomplete="current-password" required {{if .Email}}autofocus{{end}}>
+          </div>
+          <input type="hidden" name="next" value="{{.Next}}">
+          <input type="hidden" name="tz" value="">
+          <button type="submit" class="btn btn-primary w-100">Log in</button>
+        </form>
+      </div>
+    </div>
+    <p class="text-center small text-body-secondary mt-3">Forgot your password? Ask your administrator.</p>
+  </div>
+</div>
+{{end}}

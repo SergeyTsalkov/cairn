@@ -1,0 +1,218 @@
+package receiver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/logwatcher/logserver/internal/testdb"
+)
+
+func freePort(t *testing.T, network string) int {
+	t.Helper()
+	switch network {
+	case "udp":
+		c, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		return c.LocalAddr().(*net.UDPAddr).Port
+	default:
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		return l.Addr().(*net.TCPAddr).Port
+	}
+}
+
+type fixture struct {
+	pool             *pgxpool.Pool
+	account, other   int64
+	udpPort, tcpPort int
+}
+
+// setup creates an account with a "web" group, a UDP intake (auto-add into
+// "web", keep 3 months) and a TCP intake (no auto-add, keep 12), plus a
+// second account that must never see any of this traffic.
+func setup(t *testing.T) *fixture {
+	ctx := context.Background()
+	f := &fixture{pool: testdb.New(t), udpPort: freePort(t, "udp"), tcpPort: freePort(t, "tcp")}
+	f.pool.QueryRow(ctx, `INSERT INTO accounts (name) VALUES ('Acme') RETURNING id`).Scan(&f.account)
+	f.pool.QueryRow(ctx, `INSERT INTO accounts (name) VALUES ('Globex') RETURNING id`).Scan(&f.other)
+	var group int64
+	f.pool.QueryRow(ctx, `INSERT INTO groups (account_id, name) VALUES ($1, 'web') RETURNING id`, f.account).Scan(&group)
+	mustExec(t, f.pool, `INSERT INTO intakes (account_id, group_id, name, protocol, port, auto_add, keep_months)
+		VALUES ($1, $2, 'web-udp', 'udp', $3, true, 3)`, f.account, group, f.udpPort)
+	mustExec(t, f.pool, `INSERT INTO intakes (account_id, name, protocol, port, auto_add, keep_months)
+		VALUES ($1, 'db-tcp', 'tcp', $2, false, 12)`, f.account, f.tcpPort)
+	// The TCP intake only accepts systems that already exist.
+	mustExec(t, f.pool, `INSERT INTO systems (account_id, name) VALUES ($1, 'db-01')`, f.account)
+	return f
+}
+
+func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func start(t *testing.T, pool *pgxpool.Pool, flush time.Duration) (*Receiver, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := New(pool, Options{Bind: "127.0.0.1", Location: time.UTC, FlushInterval: flush})
+	if err := r.Start(ctx); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	return r, cancel
+}
+
+func sendUDP(t *testing.T, port int, msgs ...string) {
+	t.Helper()
+	c, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, m := range msgs {
+		c.Write([]byte(m))
+	}
+}
+
+func sendTCP(t *testing.T, port int, data string) {
+	t.Helper()
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Write([]byte(data))
+	c.Close()
+}
+
+// octet frames a message with RFC 6587 octet counting.
+func octet(m string) string { return fmt.Sprintf("%d %s", len(m), m) }
+
+func waitForRows(t *testing.T, pool *pgxpool.Pool, want int) {
+	t.Helper()
+	var n int
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		pool.QueryRow(context.Background(), `SELECT count(*) FROM syslog_events`).Scan(&n)
+		if n >= want {
+			break
+		}
+	}
+	if n != want {
+		t.Fatalf("got %d stored events, want %d", n, want)
+	}
+}
+
+func TestReceive(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	r, cancel := start(t, f.pool, 50*time.Millisecond)
+
+	sendUDP(t, f.udpPort,
+		"<38>Dec  1 08:00:01 WEB-01 sshd[1234]: Accepted publickey for deploy",
+		`<165>1 2026-12-10T22:14:15.003Z web-02 app 42 ID7 [meta@32473 env="prod"] hello 5424`,
+		"hello, I am not syslog",
+		"<13>Dec  1 08:00:02 web-01 app: bad \xff utf8 and a \x00 NUL",
+		"<13>no timestamp so no hostname",
+	)
+	sendTCP(t, f.tcpPort, "<13>Dec  1 08:00:03 db-01 postgres: checkpoint\n"+
+		octet("<13>Dec  1 08:00:04 stranger x: unknown systems are dropped")+
+		octet("<13>Dec  1 08:00:05 db-01 pg: second"))
+	waitForRows(t, f.pool, 6)
+
+	// Field-level checks on the RFC 5424 message.
+	var raw, msg, host, app, procid, msgid string
+	var sd []byte
+	var keep, version int
+	if err := f.pool.QueryRow(ctx, `SELECT raw, message, hostname, app_name, procid, msgid, structured_data, keep_months, syslog_version
+		FROM syslog_events WHERE app_name = 'app' AND syslog_version = 1`).
+		Scan(&raw, &msg, &host, &app, &procid, &msgid, &sd, &keep, &version); err != nil {
+		t.Fatal(err)
+	}
+	if raw != `<165>1 2026-12-10T22:14:15.003Z web-02 app 42 ID7 [meta@32473 env="prod"] hello 5424` ||
+		msg != "hello 5424" || host != "web-02" || procid != "42" || msgid != "ID7" || keep != 3 {
+		t.Errorf("5424 row: raw=%q msg=%q host=%q procid=%q msgid=%q keep=%d", raw, msg, host, procid, msgid, keep)
+	}
+	var parsed map[string]map[string]string
+	if json.Unmarshal(sd, &parsed); parsed["meta@32473"]["env"] != "prod" {
+		t.Errorf("structured_data = %s", sd)
+	}
+
+	// Invalid UTF-8 and NUL were cleaned instead of failing the batch.
+	var cleaned string
+	f.pool.QueryRow(ctx, `SELECT message FROM syslog_events WHERE message LIKE 'bad%'`).Scan(&cleaned)
+	if cleaned != "bad � utf8 and a  NUL" {
+		t.Errorf("cleaned message = %q", cleaned)
+	}
+
+	// Systems: hostnames lowercased; no hostname falls back to the source IP;
+	// new systems joined the intake's group; the unknown TCP sender was not created.
+	rows, _ := f.pool.Query(ctx, `
+		SELECT s.name, coalesce(g.name, ''), s.last_seen_at IS NOT NULL,
+		       EXISTS (SELECT 1 FROM system_ip WHERE system_id = s.id AND ip = '127.0.0.1')
+		  FROM systems s LEFT JOIN group_system gs ON gs.system_id = s.id LEFT JOIN groups g ON g.id = gs.group_id
+		 WHERE s.account_id = $1 ORDER BY s.name`, f.account)
+	got := map[string]string{}
+	for rows.Next() {
+		var name, group string
+		var seen, ip bool
+		rows.Scan(&name, &group, &seen, &ip)
+		got[name] = group
+		if !seen || !ip {
+			t.Errorf("system %s: last_seen set=%v, ip recorded=%v", name, seen, ip)
+		}
+	}
+	want := map[string]string{"127.0.0.1": "web", "db-01": "", "web-01": "web", "web-02": "web"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("systems = %v, want %v", got, want)
+	}
+	var tcpKeep int
+	f.pool.QueryRow(ctx, `SELECT min(keep_months) FROM syslog_events WHERE hostname = 'db-01'`).Scan(&tcpKeep)
+	if tcpKeep != 12 {
+		t.Errorf("TCP intake events keep_months = %d, want 12", tcpKeep)
+	}
+	var otherAccount int
+	f.pool.QueryRow(ctx, `SELECT count(*) FROM syslog_events WHERE account_id <> $1`, f.account).Scan(&otherAccount)
+	if otherAccount != 0 {
+		t.Errorf("%d events landed in another account", otherAccount)
+	}
+
+	cancel()
+	r.Wait()
+}
+
+// Events still buffered at shutdown are written before Wait returns.
+func TestShutdownFlushes(t *testing.T) {
+	f := setup(t)
+	r, cancel := start(t, f.pool, time.Hour) // no timed flush
+	for i := 0; i < 20; i++ {
+		sendUDP(t, f.udpPort, fmt.Sprintf("<13>Dec  1 08:00:00 web-01 app: message %d", i))
+	}
+	time.Sleep(200 * time.Millisecond) // let the datagrams arrive
+	cancel()
+	r.Wait()
+	var n int
+	f.pool.QueryRow(context.Background(), `SELECT count(*) FROM syslog_events`).Scan(&n)
+	if n != 20 {
+		t.Fatalf("%d events stored after shutdown, want 20", n)
+	}
+}
+
+func TestNoIntakes(t *testing.T) {
+	pool := testdb.New(t)
+	if err := New(pool, Options{}).Start(context.Background()); err == nil {
+		t.Fatal("Start with no intakes should fail")
+	}
+}
