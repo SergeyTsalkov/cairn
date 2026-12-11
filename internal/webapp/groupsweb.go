@@ -263,6 +263,15 @@ func (s *Server) system(c fiber.Ctx) error {
 		"System": d, "Groups": picks, "Activity": activity(d.LastSeen),
 		"EventsURL": eventsURL("", "host:"+quoteTerm(d.Name)),
 		"Note":      c.Query("note"),
+		"URL":       "/systems/" + strconv.FormatInt(id, 10),
+	}
+	del, err := s.deletions.ForSystem(c.Context(), l.AccountID, id)
+	if err != nil {
+		return err
+	}
+	if del != nil {
+		data["Deleting"] = del
+		data["Refresh"] = 5 // show progress without any script
 	}
 	if d.LastSeen != nil {
 		data["Seen"], data["SeenAt"] = ago(*d.LastSeen), formatTime(*d.LastSeen, s.location(c))

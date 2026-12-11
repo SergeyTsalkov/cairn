@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{with .Title}}{{.}} · {{end}}Cairn</title>
+{{with .Refresh}}<meta http-equiv="refresh" content="{{.}}">{{end}}
 {{/* Bootstrap 5.3.9 and Bootstrap Icons 1.13.1 from cdnjs. The integrity hashes make
      browsers refuse a modified file. To upgrade, take the new URL and hash from
      https://cdnjs.com/libraries/bootstrap and https://cdnjs.com/libraries/bootstrap-icons. */}}

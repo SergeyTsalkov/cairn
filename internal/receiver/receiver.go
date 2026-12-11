@@ -111,6 +111,10 @@ type Receiver struct {
 	parser *syslog.Parser
 	parts  *partitions.Manager
 	events chan event
+	// forget carries IDs of removed systems to the writer, which drops them
+	// from its cache; forgetAll asks it to drop the whole cache.
+	forget    chan int64
+	forgetAll chan struct{}
 
 	mu        sync.Mutex
 	intakes   map[int64]*intake // listening intakes, by ID
@@ -128,16 +132,18 @@ type Receiver struct {
 func New(db *pgxpool.Pool, opts Options) *Receiver {
 	opts.defaults()
 	r := &Receiver{
-		db:      db,
-		opts:    opts,
-		parser:  &syslog.Parser{Location: opts.Location},
-		parts:   partitions.NewManager(db),
-		events:  make(chan event, 10000),
-		intakes: map[int64]*intake{},
-		failing: map[int64]string{},
-		conns:   map[net.Conn]*intake{},
-		flushed: make(chan struct{}),
-		done:    make(chan struct{}),
+		db:        db,
+		opts:      opts,
+		parser:    &syslog.Parser{Location: opts.Location},
+		parts:     partitions.NewManager(db),
+		events:    make(chan event, 10000),
+		forget:    make(chan int64, 1000),
+		forgetAll: make(chan struct{}, 1),
+		intakes:   map[int64]*intake{},
+		failing:   map[int64]string{},
+		conns:     map[net.Conn]*intake{},
+		flushed:   make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	r.w = newWriter(r)
 	return r

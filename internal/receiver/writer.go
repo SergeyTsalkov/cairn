@@ -67,8 +67,16 @@ func (w *writer) run() {
 	defer close(w.r.flushed)
 	tick := time.NewTicker(w.r.opts.FlushInterval)
 	defer tick.Stop()
+	refresh := time.NewTicker(systemCacheRefresh)
+	defer refresh.Stop()
 	for {
 		select {
+		case id := <-w.r.forget:
+			w.forget(id)
+		case <-w.r.forgetAll:
+			w.forgetAll()
+		case <-refresh.C:
+			w.forgetAll()
 		case ev, ok := <-w.r.events:
 			if !ok {
 				w.flush()
@@ -349,4 +357,32 @@ func (w *writer) writeLastSeen() {
 		w.seen[id] = t
 		delete(w.pending, id)
 	}
+}
+
+// systemCacheRefresh is how often the writer drops its cache of system IDs,
+// so a removed system it wasn't told about (see deletions) is looked up
+// afresh. The cache holds one entry per active system; refilling it is a
+// lookup each.
+var systemCacheRefresh = 5 * time.Minute
+
+// forget drops a removed system from the caches; its next message looks it
+// up afresh, creating it again if the intake adds new systems.
+func (w *writer) forget(id int64) {
+	for k, v := range w.systems {
+		if v == id {
+			delete(w.systems, k)
+		}
+	}
+	for k := range w.ips {
+		if k.systemID == id {
+			delete(w.ips, k)
+		}
+	}
+	delete(w.seen, id)
+	delete(w.pending, id)
+}
+
+func (w *writer) forgetAll() {
+	clear(w.systems)
+	clear(w.ips)
 }

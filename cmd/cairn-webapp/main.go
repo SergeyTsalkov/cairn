@@ -17,6 +17,7 @@ import (
 	"cairn/internal/alerts"
 	"cairn/internal/config"
 	"cairn/internal/db"
+	"cairn/internal/deletions"
 	"cairn/internal/intakes"
 	"cairn/internal/migrations"
 	"cairn/internal/netfilter"
@@ -64,6 +65,9 @@ func main() {
 	runner := alerts.NewRunner(pool)
 	runner.PublicURL = w.PublicURL
 	go runner.Run(ctx)
+
+	// Deletes systems' logs on request, a batch at a time.
+	go deletions.NewWorker(pool).Run(ctx)
 
 	app, err := webapp.New(pool, webapp.Options{
 		Alerts:          runner,

@@ -20,6 +20,7 @@ import (
 
 	"cairn/internal/accounts"
 	"cairn/internal/alerts"
+	"cairn/internal/deletions"
 	"cairn/internal/groups"
 	"cairn/internal/intakes"
 	"cairn/internal/searches"
@@ -58,18 +59,19 @@ type Options struct {
 }
 
 type Server struct {
-	db       *pgxpool.Pool
-	accounts *accounts.Store
-	groups   *groups.Store
-	searches *searches.Store
-	alerts   *alerts.Store
-	runner   *alerts.Runner
-	intakes  *intakes.Store
-	codec    *session.Codec
-	opts     Options
-	pages    map[string]*template.Template
-	ctx      context.Context // the server's lifetime
-	hub      *hub
+	db        *pgxpool.Pool
+	accounts  *accounts.Store
+	groups    *groups.Store
+	searches  *searches.Store
+	alerts    *alerts.Store
+	runner    *alerts.Runner
+	intakes   *intakes.Store
+	deletions *deletions.Store
+	codec     *session.Codec
+	opts      Options
+	pages     map[string]*template.Template
+	ctx       context.Context // the server's lifetime
+	hub       *hub
 }
 
 func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
@@ -89,18 +91,19 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 		opts.RetentionMonths = []int{1, 2, 4}
 	}
 	s := &Server{
-		db:       db,
-		accounts: accounts.NewStore(db),
-		groups:   groups.NewStore(db),
-		searches: searches.NewStore(db),
-		alerts:   alerts.NewStore(db),
-		runner:   opts.Alerts,
-		intakes:  intakes.NewStore(db),
-		codec:    codec,
-		opts:     opts,
-		pages:    pages,
-		ctx:      ctx,
-		hub:      newHub(db),
+		db:        db,
+		accounts:  accounts.NewStore(db),
+		groups:    groups.NewStore(db),
+		searches:  searches.NewStore(db),
+		alerts:    alerts.NewStore(db),
+		runner:    opts.Alerts,
+		intakes:   intakes.NewStore(db),
+		deletions: deletions.NewStore(db),
+		codec:     codec,
+		opts:      opts,
+		pages:     pages,
+		ctx:       ctx,
+		hub:       newHub(db),
 	}
 	if s.runner == nil {
 		s.runner = alerts.NewRunner(db)
@@ -155,6 +158,10 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/groups/:id/delete", in, s.deleteGroup)
 	app.Get("/systems/:id", in, s.system)
 	app.Post("/systems/:id", in, s.saveSystem)
+	app.Get("/systems/:id/delete-logs", in, s.deleteForm(false))
+	app.Post("/systems/:id/delete-logs", in, s.deleteSystem(false))
+	app.Get("/systems/:id/delete", in, s.deleteForm(true))
+	app.Post("/systems/:id/delete", in, s.deleteSystem(true))
 
 	app.Get("/searches/new", in, s.searchForm)
 	app.Post("/searches", in, s.saveSearch)
@@ -194,10 +201,11 @@ func parseTemplates() (map[string]*template.Template, error) {
 		return nil, err
 	}
 	layout, err := template.New("layout.html").Funcs(template.FuncMap{
-		"lower": strings.ToLower,
-		"add":   func(a, b int) int { return a + b },
-		"list":  func(v ...string) []string { return v },
-		"asset": assetURL,
+		"lower":  strings.ToLower,
+		"add":    func(a, b int) int { return a + b },
+		"list":   func(v ...string) []string { return v },
+		"commas": commas,
+		"asset":  assetURL,
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err

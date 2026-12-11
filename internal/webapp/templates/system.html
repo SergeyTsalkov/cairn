@@ -21,5 +21,24 @@
   {{else}}
   <p class="text-body-secondary">There are no groups yet. <a href="/groups/new">Create one</a>.</p>
   {{end}}
+
+  <h2 class="bar-heading">Delete</h2>
+  {{with .Deleting}}
+  <div class="deleting">
+    <div class="fw-semibold">Deleting this system's logs: {{commas .Deleted}}{{if .Behind}} of about {{commas .Estimated}}{{end}} deleted so far{{if not .Behind}}, finishing up{{end}}.</div>
+    {{if .Behind}}<progress class="delete-progress" max="100" value="{{.Percent}}">{{.Percent}}%</progress>{{end}}
+    <div class="small text-body-secondary">Requested by {{.RequestedBy}}. This page updates by itself.</div>
+  </div>
+  {{end}}
+  <div class="delete-choices">
+    <div class="delete-choice">
+      <a class="btn btn-outline-danger" href="{{.URL}}/delete-logs">Delete System Logs</a>
+      <div class="form-text">Deletes the logs stored so far, and keeps the system, its groups, and the logs it sends from now on.</div>
+    </div>
+    <div class="delete-choice">
+      <a class="btn btn-outline-danger" href="{{.URL}}/delete">Delete System</a>
+      <div class="form-text">Deletes the system and all its logs. If it keeps sending logs, it comes back as a new system.</div>
+    </div>
+  </div>
 </div>
 {{end}}

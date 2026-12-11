@@ -751,3 +751,82 @@ func TestIntakeRetentionAndStatus(t *testing.T) {
 		t.Errorf("other account's statuses: %v", m)
 	}
 }
+
+func TestDeleteSystemPages(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	web := q(`SELECT s.id FROM systems s JOIN accounts a ON a.id = s.account_id WHERE a.name = 'Acme' AND s.name = 'web-01'`)
+	db := q(`SELECT s.id FROM systems s JOIN accounts a ON a.id = s.account_id WHERE a.name = 'Acme' AND s.name = 'db-01'`)
+	gx := q(`SELECT id FROM systems WHERE name = 'gx-01'`)
+	page := "/systems/" + id(web)
+
+	// Login required; other accounts get "not found".
+	if resp, _ := h.get(page+"/delete", ""); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("logged out: %d", resp.StatusCode)
+	}
+	for _, p := range []string{"/delete", "/delete-logs"} {
+		if resp, _ := h.get(page+p, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("other account GET %s: %d", p, resp.StatusCode)
+		}
+		if resp, _ := h.postForm(page+p, url.Values{"confirm": {"web-01"}}, globex); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("other account POST %s: %d", p, resp.StatusCode)
+		}
+		if resp, _ := h.postForm("/systems/"+id(gx)+p, url.Values{"confirm": {"gx-01"}}, acme); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("another account's system via %s: %d", p, resp.StatusCode)
+		}
+	}
+	if q(`SELECT count(*) FROM deletions`) != 0 || q(`SELECT count(*) FROM systems WHERE id = $1`, gx) != 1 {
+		t.Fatal("a refused request did something")
+	}
+
+	// The system page offers both.
+	_, body := h.get(page, acme)
+	if !strings.Contains(body, `href="`+page+`/delete-logs">Delete System Logs</a>`) || !strings.Contains(body, `href="`+page+`/delete">Delete System</a>`) {
+		t.Error("system page lacks the delete buttons")
+	}
+
+	// Delete System Logs: confirm page with the count, then progress.
+	_, body = h.get(page+"/delete-logs", acme)
+	if !strings.Contains(body, "all <b>76</b> stored logs") || !strings.Contains(body, "The system stays") || strings.Contains(body, `name="confirm"`) {
+		t.Errorf("delete-logs confirmation wrong")
+	}
+	resp, body := h.postForm(page+"/delete-logs", url.Values{"estimate": {"76"}}, acme)
+	wantRedirect(t, resp, body, page)
+	if q(`SELECT count(*) FROM deletions WHERE system_id = $1 AND NOT remove_system AND estimated = 76 AND requested_by = 'admin@acme.com'`, web) != 1 {
+		t.Error("delete-logs request not recorded")
+	}
+	_, body = h.get(page, acme)
+	if !strings.Contains(body, "Deleting this system's logs: 0 of about 76 deleted so far.") || !strings.Contains(body, `<meta http-equiv="refresh" content="5">`) {
+		t.Error("progress not shown")
+	}
+	if q(`SELECT count(*) FROM systems WHERE id = $1`, web) != 1 {
+		t.Error("Delete System Logs removed the system")
+	}
+
+	// Delete System needs the name typed.
+	_, body = h.get("/systems/"+id(db)+"/delete", acme)
+	if !strings.Contains(body, "all <b>75</b> of its stored logs") || !strings.Contains(body, `name="confirm"`) {
+		t.Error("delete confirmation wrong")
+	}
+	resp, body = h.postForm("/systems/"+id(db)+"/delete", url.Values{"confirm": {"db-02"}}, acme)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Type the system&#39;s name, db-01, to confirm.") {
+		t.Errorf("wrong name: %d", resp.StatusCode)
+	}
+	if q(`SELECT count(*) FROM systems WHERE id = $1`, db) != 1 {
+		t.Fatal("removed despite the wrong name")
+	}
+	resp, body = h.postForm("/systems/"+id(db)+"/delete", url.Values{"confirm": {" DB-01 "}, "estimate": {"75"}}, acme)
+	wantRedirect(t, resp, body, "/")
+	if q(`SELECT count(*) FROM systems WHERE id = $1`, db) != 0 || q(`SELECT count(*) FROM deletions WHERE system_id = $1 AND remove_system`, db) != 1 {
+		t.Error("system not removed or request not recorded")
+	}
+	if resp, _ := h.get("/systems/"+id(db), acme); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("removed system's page: %d", resp.StatusCode)
+	}
+	_, body = h.get("/", acme)
+	if !strings.Contains(body, "Deleting the logs of removed system <b>db-01</b>: 0 of about 75 so far.") {
+		t.Error("dashboard doesn't show the removal under way")
+	}
+	if _, body := h.get("/", globex); strings.Contains(body, "db-01") {
+		t.Error("another account sees the removal")
+	}
+}

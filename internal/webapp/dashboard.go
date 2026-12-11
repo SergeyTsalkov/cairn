@@ -7,6 +7,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"cairn/internal/deletions"
 	"cairn/internal/groups"
 	"cairn/internal/searches"
 )
@@ -138,12 +139,23 @@ func (s *Server) dashboard(c fiber.Ctx) error {
 		cards[i].Searches = byGroup[cards[i].ID]
 		cards[i].ShowSystems = len(cards[i].Searches) == 0
 	}
+	recent, err := s.deletions.Recent(ctx, l.AccountID)
+	if err != nil {
+		return err
+	}
+	var removing []*deletions.Deletion
+	for _, d := range recent {
+		if d.RemoveSystem && d.FinishedAt == nil {
+			removing = append(removing, d)
+		}
+	}
 	return s.render(c, fiber.StatusOK, "dashboard", fiber.Map{
-		"Title":   "Dashboard",
-		"Heading": "Dashboard",
-		"Nav":     "dashboard",
-		"Cards":   cards,
-		"Empty":   all.Members == 0,
-		"Note":    c.Query("note"),
+		"Removing": removing,
+		"Title":    "Dashboard",
+		"Heading":  "Dashboard",
+		"Nav":      "dashboard",
+		"Cards":    cards,
+		"Empty":    all.Members == 0,
+		"Note":     c.Query("note"),
 	})
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"cairn/internal/deletions"
 	"cairn/internal/intakes"
 )
 
@@ -173,14 +174,33 @@ func (r *Receiver) listenForChanges(ctx context.Context, changed chan<- struct{}
 				return err
 			}
 			defer conn.Close(context.Background())
-			if _, err := conn.Exec(ctx, "LISTEN "+intakes.ChangedChannel); err != nil {
-				return err
+			for _, ch := range []string{intakes.ChangedChannel, deletions.SystemDeletedChannel} {
+				if _, err := conn.Exec(ctx, "LISTEN "+ch); err != nil {
+					return err
+				}
 			}
 			backoff = time.Second
 			poke()
+			// Removals made while not listening are caught by the writer's
+			// periodic cache refresh; this makes it sooner.
+			r.forgetSystems()
 			for {
-				if _, err := conn.WaitForNotification(ctx); err != nil {
+				n, err := conn.WaitForNotification(ctx)
+				if err != nil {
 					return err
+				}
+				if n.Channel == deletions.SystemDeletedChannel {
+					id, err := strconv.ParseInt(n.Payload, 10, 64)
+					if err != nil {
+						r.forgetSystems()
+						continue
+					}
+					select {
+					case r.forget <- id:
+					default: // a flood of removals: start the cache afresh
+						r.forgetSystems()
+					}
+					continue
 				}
 				poke()
 			}
@@ -195,5 +215,13 @@ func (r *Receiver) listenForChanges(ctx context.Context, changed chan<- struct{}
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+// forgetSystems asks the writer to drop its whole cache of system IDs.
+func (r *Receiver) forgetSystems() {
+	select {
+	case r.forgetAll <- struct{}{}:
+	default: // already asked
 	}
 }

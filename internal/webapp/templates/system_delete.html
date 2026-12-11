@@ -1,0 +1,29 @@
+{{define "actions"}}<a class="btn btn-outline-secondary" href="{{.Back}}"><i class="bi bi-arrow-left-circle"></i> Back to {{.System.Name}}</a>{{end}}
+
+{{define "content"}}
+<div class="panel form-panel delete-panel">
+  {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+  {{if .Remove}}
+  <p>This deletes the system <b>{{.System.Name}}</b> and
+    {{if lt .Count 0}}all of its stored logs (a large number){{else if eq .Count 0}}its stored logs (there are none){{else}}all <b>{{commas .Count}}</b> of its stored logs{{end}},
+    and removes it from its groups. Saved searches and alerts that mention it by name are kept.</p>
+  <p>If the system keeps sending logs, it will appear again as a new system, unless its intake only accepts systems it already knows.</p>
+  {{else}}
+  <p>This deletes
+    {{if lt .Count 0}}all of the stored logs (a large number){{else if eq .Count 0}}the stored logs (there are none){{else}}all <b>{{commas .Count}}</b> stored logs{{end}}
+    from <b>{{.System.Name}}</b>. The system stays, with its groups, and logs it sends from now on are kept.</p>
+  {{end}}
+  <p class="text-body-secondary small">Deletion runs in the background and can take a few minutes for a busy system. It can't be undone. The database reuses the freed space for new logs rather than shrinking on disk.</p>
+  <form method="post">
+    <input type="hidden" name="estimate" value="{{.Count}}">
+    {{if .Remove}}
+    <label class="form-label fw-semibold" for="confirm">Type <code>{{.System.Name}}</code> to confirm</label>
+    <input class="form-control mb-3 confirm-name" id="confirm" name="confirm" autocomplete="off" required autofocus>
+    {{end}}
+    <div class="d-flex gap-2">
+      <button class="btn btn-danger">{{if .Remove}}Delete System{{else}}Delete System Logs{{end}}</button>
+      <a class="btn btn-outline-secondary" href="{{.Back}}">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}

@@ -4,6 +4,7 @@
 {{end}}
 
 {{define "content"}}
+{{with .Removing}}<div class="deleting small">{{range .}}<div>Deleting the logs of removed system <b>{{.SystemName}}</b>: {{commas .Deleted}}{{if .Behind}} of about {{commas .Estimated}} so far{{else}} so far, finishing up{{end}}.</div>{{end}}</div>{{end}}
 <div class="dash">
   {{/* Filters: plain checkboxes; CSS hides the cards they untick. */}}
   <div class="dash-filters">

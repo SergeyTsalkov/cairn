@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"cairn/internal/deletions"
 	"cairn/internal/events"
 	"cairn/internal/intakes"
 	"cairn/internal/testdb"
@@ -414,5 +415,43 @@ func TestReportsStatus(t *testing.T) {
 		if st[name] != "cairn-receiver was stopped." {
 			t.Errorf("%s after shutdown: %q", name, st[name])
 		}
+	}
+}
+
+// After a Delete System, the system's next message creates it afresh,
+// rather than being stored under the removed ID.
+func TestForgetsRemovedSystem(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	r, cancel := start(t, f.pool, 10*time.Millisecond)
+	defer func() { cancel(); r.Wait() }()
+	// Let the notification connection open first: opening it clears the
+	// cache too, which would hide whether the removal itself does.
+	time.Sleep(500 * time.Millisecond)
+
+	sendUDP(t, f.udpPort, "<13>Dec  1 08:00:00 web-01 app: first")
+	waitForRows(t, f.pool, 1)
+	var old int64
+	f.pool.QueryRow(ctx, `SELECT id FROM systems WHERE name = 'web-01'`).Scan(&old)
+
+	if _, err := deletions.NewStore(f.pool).Request(ctx, f.account, old, true, "test", 1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the notification reaches the writer
+	sendUDP(t, f.udpPort, "<13>Dec  1 08:00:01 web-01 app: second")
+	waitForRows(t, f.pool, 2)
+
+	var now int64
+	f.pool.QueryRow(ctx, `SELECT id FROM systems WHERE name = 'web-01'`).Scan(&now)
+	var stored int64
+	f.pool.QueryRow(ctx, `SELECT system_id FROM syslog_events WHERE message = 'second'`).Scan(&stored)
+	if now == 0 || now == old || stored != now {
+		t.Errorf("old id %d, new id %d, second event stored under %d", old, now, stored)
+	}
+	// Recreated systems rejoin the intake's group.
+	var groups int
+	f.pool.QueryRow(ctx, `SELECT count(*) FROM group_system WHERE system_id = $1`, now).Scan(&groups)
+	if groups != 1 {
+		t.Errorf("recreated system in %d groups, want 1", groups)
 	}
 }
