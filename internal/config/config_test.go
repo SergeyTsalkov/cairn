@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 const minimal = `
@@ -138,6 +139,29 @@ func TestRetentionMonths(t *testing.T) {
 	for _, bad := range []string{"[]", "[0]", "[121]", "[2, 2]"} {
 		if _, err := Parse([]byte(base+"[intakes]\nretention_months = "+bad+"\n"), "t"); err == nil {
 			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+func TestBackup(t *testing.T) {
+	base := "[database]\nhost = \"h\"\nuser = \"u\"\ndb = \"d\"\n"
+	c, err := Parse([]byte(base), "t")
+	if err != nil || c.Backup.Enabled() || c.Backup.Every() != time.Hour || c.Backup.Region != "auto" || c.Backup.Prefix != "cairn/settings/" {
+		t.Fatalf("defaults: %+v %v", c.Backup, err)
+	}
+	good := base + "[backup]\nendpoint = \"https://abc.r2.cloudflarestorage.com\"\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\ninterval = \"30m\"\n"
+	if c, err := Parse([]byte(good), "t"); err != nil || !c.Backup.Enabled() || c.Backup.Every() != 30*time.Minute {
+		t.Fatalf("good: %+v %v", c, err)
+	}
+	for name, cfg := range map[string]string{
+		"missing keys": base + "[backup]\nbucket = \"b\"\nendpoint = \"https://x.example\"\n",
+		"bad endpoint": base + "[backup]\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\nendpoint = \"x.example\"\n",
+		"with a path":  base + "[backup]\nbucket = \"b\"\naccess_key_id = \"k\"\nsecret_access_key = \"s\"\nendpoint = \"https://x.example/b\"\n",
+		"too often":    base + "[backup]\ninterval = \"1m\"\n",
+		"not a time":   base + "[backup]\ninterval = \"hourly\"\n",
+	} {
+		if _, err := Parse([]byte(cfg), "t"); err == nil {
+			t.Errorf("%s accepted", name)
 		}
 	}
 }

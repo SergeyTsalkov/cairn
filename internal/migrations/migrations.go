@@ -83,3 +83,16 @@ func Pending(ctx context.Context, db *sql.DB) (int, error) {
 	}
 	return n, nil
 }
+
+// UpTo applies pending migrations up to and including version.
+func UpTo(ctx context.Context, db *sql.DB, version int64, out io.Writer) error {
+	p, err := provider(db)
+	if err != nil {
+		return err
+	}
+	results, err := p.UpTo(ctx, version)
+	for _, r := range results {
+		fmt.Fprintf(out, "applied %s (%s)\n", r.Source.Path, r.Duration)
+	}
+	return err
+}

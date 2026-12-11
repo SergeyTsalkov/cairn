@@ -24,6 +24,37 @@ type Config struct {
 	Webapp   Webapp   `toml:"webapp"`
 	Receiver Receiver `toml:"receiver"`
 	Intakes  Intakes  `toml:"intakes"`
+	Backup   Backup   `toml:"backup"`
+}
+
+// Backup configures settings backups: accounts, logins, systems, groups,
+// intakes, saved searches and alerts (not logs), uploaded to an
+// S3-compatible bucket such as Cloudflare R2 or AWS S3. Off unless Bucket
+// is set. Cairn never deletes old backups; set a lifecycle rule on the
+// bucket for that.
+type Backup struct {
+	// Interval is how often to back up, e.g. "1h" (the default) or "30m".
+	Interval string `toml:"interval"`
+	// Endpoint is the S3 API address: for R2,
+	// "https://<account id>.r2.cloudflarestorage.com"; for AWS,
+	// "https://s3.<region>.amazonaws.com".
+	Endpoint string `toml:"endpoint"`
+	// Region is the bucket's region: "auto" for R2 (the default).
+	Region          string `toml:"region"`
+	Bucket          string `toml:"bucket"`
+	AccessKeyID     string `toml:"access_key_id"`
+	SecretAccessKey string `toml:"secret_access_key"`
+	// Prefix starts every backup's name. Default "cairn/settings/".
+	Prefix string `toml:"prefix"`
+}
+
+// Enabled reports whether backups are configured.
+func (b Backup) Enabled() bool { return b.Bucket != "" }
+
+// Every is the backup interval.
+func (b Backup) Every() time.Duration {
+	d, _ := time.ParseDuration(b.Interval)
+	return d
 }
 
 type Intakes struct {
@@ -204,6 +235,35 @@ func Parse(b []byte, name string) (*Config, error) {
 	}
 	in.RetentionMonths = append([]int(nil), in.RetentionMonths...)
 	sort.Ints(in.RetentionMonths)
+
+	bk := &c.Backup
+	if bk.Interval == "" {
+		bk.Interval = "1h"
+	}
+	if d, err := time.ParseDuration(bk.Interval); err != nil || d < 5*time.Minute {
+		return nil, fmt.Errorf("%s: backup.interval must be a duration of at least 5m, like \"1h\", got %q", name, bk.Interval)
+	}
+	if bk.Region == "" {
+		bk.Region = "auto"
+	}
+	if bk.Prefix == "" {
+		bk.Prefix = "cairn/settings/"
+	}
+	if bk.Enabled() {
+		var missing []string
+		for k, v := range map[string]string{"backup.endpoint": bk.Endpoint, "backup.access_key_id": bk.AccessKeyID, "backup.secret_access_key": bk.SecretAccessKey} {
+			if v == "" {
+				missing = append(missing, k)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			return nil, fmt.Errorf("%s: backup.bucket is set, so these are needed too: %v", name, missing)
+		}
+		if u, err := url.Parse(bk.Endpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+			return nil, fmt.Errorf("%s: backup.endpoint must be a URL like https://<account id>.r2.cloudflarestorage.com, got %q", name, bk.Endpoint)
+		}
+	}
 	return &c, nil
 }
 

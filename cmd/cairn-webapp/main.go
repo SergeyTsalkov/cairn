@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"cairn/internal/alerts"
+	"cairn/internal/backup"
 	"cairn/internal/config"
 	"cairn/internal/db"
 	"cairn/internal/deletions"
@@ -68,6 +69,17 @@ func main() {
 
 	// Deletes systems' logs on request, a batch at a time.
 	go deletions.NewWorker(pool).Run(ctx)
+
+	if bk := cfg.Backup; bk.Enabled() {
+		bucket, err := backup.NewS3(bk)
+		if err != nil {
+			log.Fatalf("backup: %v", err)
+		}
+		log.Printf("settings backups: every %s to bucket %s, under %s", bk.Every(), bk.Bucket, bk.Prefix)
+		go backup.NewRunner(pool, bucket, bk.Prefix, bk.Every()).Run(ctx)
+	} else {
+		log.Printf("settings backups are off: set [backup] bucket in the config to turn them on")
+	}
 
 	app, err := webapp.New(pool, webapp.Options{
 		Alerts:          runner,

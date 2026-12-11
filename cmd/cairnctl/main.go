@@ -21,6 +21,7 @@ import (
 	"golang.org/x/term"
 
 	"cairn/internal/accounts"
+	"cairn/internal/backup"
 	"cairn/internal/config"
 	"cairn/internal/db"
 	"cairn/internal/intakes"
@@ -34,6 +35,8 @@ database:
   migrate up                          apply all pending migrations
   migrate down                        roll back the most recent migration
   migrate status                      list migrations and whether they're applied
+  migrate up-to <version>             apply migrations up to a version (for restoring
+                                        an older backup)
 
 accounts (a company or team; owns all data):
   account list
@@ -60,6 +63,15 @@ log storage:
   partitions list                     monthly partitions, sizes and drop dates
   partitions maintain                 create upcoming / drop expired partitions now
                                       (cairn-receiver also does this hourly)
+
+settings backups (accounts, logins, systems, groups, intakes, searches,
+alerts; not logs), to the bucket in [backup]:
+  backup now                          back up immediately
+  backup list                         the backups in the bucket
+  backup status                       the last scheduled backup's outcome
+  restore <name|latest|file>          load a backup into an empty database: a name
+                                        from "backup list", "latest", or a local
+                                        .json.gz file
 
 other:
   gen-key                             print a random webapp.session_key
@@ -151,6 +163,18 @@ func run(configPath string, args []string) error {
 
 	err = errUsage
 	switch args[0] + " " + args[1] {
+	case "migrate up-to":
+		if len(o.pos) == 1 {
+			var v int64
+			if v, err = strconv.ParseInt(o.pos[0], 10, 64); err != nil {
+				return fmt.Errorf("migrate up-to: %q isn't a version number", o.pos[0])
+			}
+			sqlDB := db.SQL(pool)
+			defer sqlDB.Close()
+			err = migrations.UpTo(ctx, sqlDB, v, os.Stdout)
+		}
+	case "backup now", "backup list", "backup status", "restore " + args[1]:
+		err = backupCommand(ctx, pool, cfg.Backup, args[0], args[1])
 	case "migrate up", "migrate down", "migrate status":
 		sqlDB := db.SQL(pool)
 		defer sqlDB.Close()
@@ -385,4 +409,110 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func backupCommand(ctx context.Context, pool *pgxpool.Pool, bk config.Backup, cmd, arg string) error {
+	if cmd == "backup" && arg == "status" {
+		st, err := backup.GetStatus(ctx, pool)
+		if err != nil {
+			return err
+		}
+		if !bk.Enabled() {
+			fmt.Println("Settings backups are off: set [backup] bucket in the config.")
+		}
+		when := func(t *time.Time) string {
+			if t == nil {
+				return "never"
+			}
+			return t.Local().Format("2006-01-02 15:04:05 MST")
+		}
+		fmt.Printf("last backup:  %s", when(st.LastSuccess))
+		if st.LastObject != "" {
+			fmt.Printf("  %s (%s)", st.LastObject, humanBytes(st.LastSize))
+		}
+		fmt.Println()
+		if st.LastError != "" {
+			fmt.Printf("last failure: %s  %s\n", when(st.LastErrorAt), st.LastError)
+		}
+		return nil
+	}
+
+	var bucket *backup.S3
+	if bk.Enabled() {
+		var err error
+		if bucket, err = backup.NewS3(bk); err != nil {
+			return err
+		}
+	}
+	needBucket := func() error {
+		if bucket == nil {
+			return errors.New("no bucket: set [backup] bucket, endpoint and keys in the config")
+		}
+		return nil
+	}
+	switch {
+	case cmd == "backup" && arg == "now":
+		if err := needBucket(); err != nil {
+			return err
+		}
+		name, size, err := backup.NewRunner(pool, bucket, bk.Prefix, bk.Every()).Now(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("uploaded %s (%s)\n", name, humanBytes(int64(size)))
+		return nil
+
+	case cmd == "backup" && arg == "list":
+		if err := needBucket(); err != nil {
+			return err
+		}
+		objs, err := bucket.List(ctx, bk.Prefix)
+		if err != nil {
+			return err
+		}
+		for _, o := range objs {
+			fmt.Printf("%-70s %10s\n", o.Name, humanBytes(o.Size))
+		}
+		fmt.Printf("%d backups under %s in %s\n", len(objs), bk.Prefix, bk.Bucket)
+		return nil
+
+	case cmd == "restore":
+		var data []byte
+		var err error
+		from := arg
+		if _, statErr := os.Stat(arg); statErr == nil {
+			data, err = os.ReadFile(arg)
+		} else {
+			if err := needBucket(); err != nil {
+				return fmt.Errorf("%q isn't a local file, and %w", arg, err)
+			}
+			if arg == "latest" {
+				if from, err = backup.Latest(ctx, bucket, bk.Prefix); err != nil {
+					return err
+				}
+				if from == "" {
+					return fmt.Errorf("no backups under %s in %s", bk.Prefix, bk.Bucket)
+				}
+			}
+			data, err = bucket.Get(ctx, from)
+		}
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", from, err)
+		}
+		f, err := backup.Decode(data)
+		if err != nil {
+			return err
+		}
+		if err := backup.Restore(ctx, pool, f); err != nil {
+			return err
+		}
+		rows, _ := f.Rows()
+		fmt.Printf("restored %s, taken %s:\n", from, f.Created.Local().Format("2006-01-02 15:04:05 MST"))
+		for _, t := range backup.Tables {
+			fmt.Printf("  %-15s %d\n", t, rows[t])
+		}
+		fmt.Println("Logs aren't part of settings backups. Start cairn-receiver and cairn-webapp; logs arrive as before.")
+		return nil
+	}
+	return errUsage
 }

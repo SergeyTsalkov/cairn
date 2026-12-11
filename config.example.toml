@@ -49,6 +49,27 @@ public_url = ""
 # a length doesn't change intakes already using it.
 retention_months = [1, 2, 4]
 
+[backup]
+# Settings backups: accounts, logins, systems, groups, intakes, saved
+# searches and alerts, but not logs. Uploaded to an S3-compatible bucket,
+# such as Cloudflare R2 or AWS S3. Off while bucket is empty.
+#
+# The backups include password hashes, webhook URLs and other secrets: use
+# a private bucket, and a key that can only write to it. Cairn never
+# deletes old backups; add a lifecycle rule to the bucket that deletes
+# objects under the prefix after, say, 90 days.
+#
+# Restore one into an empty database with: cairnctl restore <name>
+interval = "1h"
+# R2: https://<account id>.r2.cloudflarestorage.com, region "auto".
+# AWS: https://s3.<region>.amazonaws.com, and that region.
+endpoint = ""
+region = "auto"
+bucket = ""
+access_key_id = ""
+secret_access_key = ""
+prefix = "cairn/settings/"
+
 [receiver]
 # Address intakes listen on: "0.0.0.0" for all IPv4 interfaces, "::" for
 # IPv4 and IPv6. Ports below 1024 (like 514) need root or CAP_NET_BIND_SERVICE.
