@@ -30,7 +30,7 @@
   <ul class="system-list">
     {{range .Systems}}<li>
       <span class="dot dot-{{.Activity}}"></span>
-      <a class="name" href="{{.URL}}">{{.Name}}</a>
+      <a class="name" href="{{.Events}}" title="View events">{{.Name}}</a>
       <span class="seen"{{with .SeenAt}} title="{{.}}"{{end}}>{{.Seen}}</span>
       <a class="btn btn-sm btn-outline-secondary" href="{{.Events}}">Events</a>
       <a class="btn btn-sm btn-outline-secondary" href="{{.URL}}">Settings</a>

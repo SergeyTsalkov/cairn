@@ -44,7 +44,7 @@
           {{else}}<li class="none">No saved searches. <a href="{{.SearchURL}}">Create one</a>.</li>{{end}}
         </ul>
         <ul class="tab tab-systems">
-          {{range .Systems}}<li><span class="dot dot-sm dot-{{.Activity}}"></span><a href="{{.URL}}">{{.Name}}</a></li>
+          {{range .Systems}}<li><span class="dot dot-sm dot-{{.Activity}}"></span><a href="{{.URL}}" title="View events">{{.Name}}</a><a class="edit" href="{{.EditURL}}" title="Edit" aria-label="Edit {{.Name}}"><i class="bi bi-pencil"></i></a></li>
           {{else}}<li class="none">No systems yet.</li>{{end}}
           {{if .More}}<li class="more"><a href="{{.MoreURL}}">and {{.More}} more…</a></li>{{end}}
         </ul>

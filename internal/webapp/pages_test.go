@@ -129,6 +129,11 @@ func TestGroups(t *testing.T) {
 	if all < 0 || webs < all || !strings.Contains(body, `href="/logs?group=Webs"`) {
 		t.Error("dashboard cards missing or out of order")
 	}
+	// A system's name opens its events; the pencil, its settings.
+	web01 := q(`SELECT id FROM systems WHERE name = 'web-01'`)
+	if !strings.Contains(body, `<a href="/logs?q=host%3Aweb-01" title="View events">web-01</a><a class="edit" href="/systems/`+id(web01)+`"`) {
+		t.Error("dashboard system links wrong")
+	}
 
 	// Validation: re-shows the form with the problem and what was typed.
 	for name, form := range map[string]url.Values{

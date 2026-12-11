@@ -37,8 +37,10 @@ type card struct {
 	ShowSystems bool   // open on the Systems tab (when there are no searches)
 }
 
+// sysLink is a system on a dashboard card: its name opens its events, and
+// a pencil its settings, as saved searches do.
 type sysLink struct {
-	Name, URL, Activity string
+	Name, URL, EditURL, Activity string
 }
 
 // eventsURL is the event viewer for a group (name "" for all systems),
@@ -84,7 +86,8 @@ func newCard(g *groups.Summary, loc *time.Location) card {
 	}
 	c.EventsURL = eventsURL(group, "")
 	for _, sy := range g.Sample {
-		c.Systems = append(c.Systems, sysLink{sy.Name, "/systems/" + strconv.FormatInt(sy.ID, 10), activity(sy.LastSeen)})
+		c.Systems = append(c.Systems, sysLink{sy.Name, eventsURL("", "host:"+quoteTerm(sy.Name)),
+			"/systems/" + strconv.FormatInt(sy.ID, 10), activity(sy.LastSeen)})
 	}
 	if g.Members > len(g.Sample) {
 		c.More = g.Members - len(g.Sample)
