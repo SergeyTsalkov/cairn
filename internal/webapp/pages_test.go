@@ -131,7 +131,7 @@ func TestGroups(t *testing.T) {
 	}
 	// A system's name opens its events; the pencil, its settings.
 	web01 := q(`SELECT id FROM systems WHERE name = 'web-01'`)
-	if !strings.Contains(body, `<a href="/logs?q=host%3Aweb-01" title="View events">web-01</a><a class="edit" href="/systems/`+id(web01)+`"`) {
+	if !strings.Contains(body, `<a href="/logs?system=web-01" title="View events">web-01</a><a class="edit" href="/systems/`+id(web01)+`"`) {
 		t.Error("dashboard system links wrong")
 	}
 

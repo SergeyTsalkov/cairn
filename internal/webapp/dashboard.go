@@ -43,6 +43,12 @@ type sysLink struct {
 	Name, URL, EditURL, Activity string
 }
 
+// systemEventsURL is the event viewer scoped to one system, as clicking a
+// system in the viewer does.
+func systemEventsURL(name string) string {
+	return "/logs?" + url.Values{"system": {name}}.Encode()
+}
+
 // eventsURL is the event viewer for a group (name "" for all systems),
 // optionally with a search.
 func eventsURL(group, q string) string {
@@ -86,7 +92,7 @@ func newCard(g *groups.Summary, loc *time.Location) card {
 	}
 	c.EventsURL = eventsURL(group, "")
 	for _, sy := range g.Sample {
-		c.Systems = append(c.Systems, sysLink{sy.Name, eventsURL("", "host:"+quoteTerm(sy.Name)),
+		c.Systems = append(c.Systems, sysLink{sy.Name, systemEventsURL(sy.Name),
 			"/systems/" + strconv.FormatInt(sy.ID, 10), activity(sy.LastSeen)})
 	}
 	if g.Members > len(g.Sample) {

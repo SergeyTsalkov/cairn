@@ -280,6 +280,7 @@ func (s *Server) logs(c fiber.Ctx) error {
 		"PickGroups":    pickGroups,
 		"PickSystems":   pickSystems,
 		"PickLabel":     pickLabel,
+		"Scoped":        p.System != "" || p.Group != "",
 		"Events":        views,
 		"Problems":      problems,
 		"Paged":         before != nil || after != nil,

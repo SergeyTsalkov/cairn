@@ -63,7 +63,7 @@ func (s *Server) groupDetails(c fiber.Ctx) error {
 	var rows []sysRow
 	for _, sy := range list {
 		r := sysRow{ID: sy.ID, Name: sy.Name, URL: "/systems/" + strconv.FormatInt(sy.ID, 10),
-			Activity: activity(sy.LastSeen), Events: eventsURL("", "host:"+quoteTerm(sy.Name))}
+			Activity: activity(sy.LastSeen), Events: systemEventsURL(sy.Name)}
 		if sy.LastSeen != nil {
 			r.Seen, r.SeenAt = "last seen "+ago(*sy.LastSeen), formatTime(*sy.LastSeen, loc)
 		} else {
@@ -261,7 +261,7 @@ func (s *Server) system(c fiber.Ctx) error {
 	data := fiber.Map{
 		"Title": d.Name, "Heading": d.Name, "Nav": "dashboard",
 		"System": d, "Groups": picks, "Activity": activity(d.LastSeen),
-		"EventsURL": eventsURL("", "host:"+quoteTerm(d.Name)),
+		"EventsURL": systemEventsURL(d.Name),
 		"Note":      c.Query("note"),
 		"URL":       "/systems/" + strconv.FormatInt(id, 10),
 	}

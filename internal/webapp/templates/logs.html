@@ -40,7 +40,7 @@
 
   <div class="bar-search">
     <i class="bi bi-search"></i>
-    <input type="search" name="q" value="{{.Params.Q}}" placeholder='Example: "access denied" 1.2.3.4 -sshd'
+    <input type="search" name="q" value="{{.Params.Q}}" placeholder='{{if .Scoped}}Search {{.PickLabel}}, e.g. "access denied" -sshd{{else}}Example: "access denied" 1.2.3.4 -sshd{{end}}'
            aria-label="Search" autocomplete="off" spellcheck="false"{{if .SearchError}} class="bad"{{end}}>
     <details class="pop bar-help">
       <summary title="Search help" aria-label="Search help"><i class="bi bi-question-circle"></i></summary>
@@ -52,8 +52,8 @@
     <button type="submit">Search</button>
   </div>
 
-  <details class="pop bar-systems">
-    <summary class="bar-btn" title="Choose systems"><i class="bi bi-grid-fill"></i> <span>{{.PickLabel}}</span></summary>
+  <details class="pop bar-systems{{if .Scoped}} scoped{{end}}">
+    <summary class="bar-btn" title="{{if .Scoped}}Showing only {{.PickLabel}}; choose other systems{{else}}Choose systems{{end}}"><i class="bi bi-grid-fill"></i> <span>{{.PickLabel}}</span></summary>
     <div class="pop-panel">
       <a href="{{.PickAll.URL}}"{{if .PickAll.Active}} class="active"{{end}}><i class="bi bi-grid-fill"></i> All Systems</a>
       {{if .PickGroups}}<div class="pop-head">Groups</div>{{end}}
@@ -62,6 +62,7 @@
       {{range .PickSystems}}<a href="{{.URL}}"{{if .Active}} class="active"{{end}}><i class="bi bi-hdd"></i> {{.Name}}</a>{{end}}
     </div>
   </details>
+  {{if .Scoped}}<a class="bar-clear" href="{{.PickAll.URL}}" title="Show all systems" aria-label="Show all systems"><i class="bi bi-x-lg"></i></a>{{end}}
 
   <details class="pop bar-time">
     <summary class="bar-btn bar-icon{{if or .Params.Until .Params.Range}} on{{end}}" title="Time"><i class="bi bi-clock"></i></summary>

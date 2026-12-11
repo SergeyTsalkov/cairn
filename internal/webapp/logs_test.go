@@ -373,3 +373,47 @@ func TestLogsSearchTimeout(t *testing.T) {
 		t.Errorf("timeout: %d", resp.StatusCode)
 	}
 }
+
+// Narrowed to a system or group, the picker is highlighted with an × back to
+// all systems, and the search box says what it searches. System links
+// everywhere open that scope, not a host: search.
+func TestViewerScope(t *testing.T) {
+	h, acme, _, q := pagesSetup(t)
+	web01 := q(`SELECT id FROM systems WHERE name = 'web-01'`)
+
+	_, body := h.get("/logs", acme)
+	if strings.Contains(body, "bar-systems scoped") || strings.Contains(body, `class="bar-clear"`) {
+		t.Error("unscoped view shows a scope")
+	}
+	for _, u := range []string{"/logs?system=web-01&q=message", "/logs?group=web"} {
+		_, body = h.get(u, acme)
+		name := "web-01"
+		if strings.Contains(u, "group") {
+			name = "web"
+		}
+		if !strings.Contains(body, `<details class="pop bar-systems scoped">`) ||
+			!strings.Contains(body, `<a class="bar-clear" href="/logs?q=message" title="Show all systems"`) && !strings.Contains(body, `<a class="bar-clear" href="/logs" title="Show all systems"`) ||
+			!strings.Contains(body, `placeholder='Search `+name+`, e.g.`) {
+			t.Errorf("%s: scope not shown", u)
+		}
+	}
+	// The × keeps the search.
+	if _, body = h.get("/logs?system=web-01&q=message", acme); !strings.Contains(body, `<a class="bar-clear" href="/logs?q=message"`) {
+		t.Error("× drops the search")
+	}
+
+	// In the stream, on the system page and on the group page, a system's
+	// link is its scope.
+	if _, body = h.get("/logs", acme); !strings.Contains(body, `<a class="h" href="/logs?system=web-01">web-01</a>`) {
+		t.Error("stream system link")
+	}
+	if _, body = h.get("/systems/"+id(web01), acme); !strings.Contains(body, `href="/logs?system=web-01">View Events</a>`) {
+		t.Error("system page View Events")
+	}
+	if _, body = h.get("/groups/"+id(q(`SELECT id FROM groups WHERE name = 'web'`)), acme); !strings.Contains(body, `<a class="name" href="/logs?system=web-01" title="View events">web-01</a>`) {
+		t.Error("group page system link")
+	}
+	if strings.Contains(body, "host%3Aweb-01") {
+		t.Error("a host: link is left")
+	}
+}
