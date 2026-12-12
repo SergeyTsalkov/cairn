@@ -970,6 +970,21 @@ func TestLogBackupsPage(t *testing.T) {
 		t.Error("blank secret replaced the saved one")
 	}
 
+	// A wrongly pasted key ID is caught before contacting the bucket, also
+	// when it's the saved secret and the secret is left blank.
+	before := len(written)
+	if resp, body = h.postForm("/settings/backups", withTest("ab/cd+ef="), acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "The access key ID can only contain") {
+		t.Errorf("malformed key ID: %d", resp.StatusCode)
+	}
+	same := with("secret_access_key", "")
+	same.Set("access_key_id", "TOPSECRET")
+	if resp, body = h.postForm("/settings/backups", same, acme); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "are the same") {
+		t.Errorf("key ID same as the saved secret: %d", resp.StatusCode)
+	}
+	if len(written) != before || q(`SELECT count(*) FROM log_backup_configs WHERE access_key_id = 'good'`) != 1 {
+		t.Error("a rejected key was used or saved")
+	}
+
 	// Earlier stored logs can be backed up too: the seed's oldest is 3 hours
 	// ago, so add one from 5 days ago.
 	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header, facility, severity, syslog_version, message)

@@ -271,6 +271,9 @@ func Parse(b []byte, name string) (*Config, error) {
 			sort.Strings(missing)
 			return nil, fmt.Errorf("%s: backup.bucket is set, so these are needed too: %v", name, missing)
 		}
+		if err := CheckAccessKey(bk.AccessKeyID, bk.SecretAccessKey); err != nil {
+			return nil, fmt.Errorf("%s: backup.access_key_id: %w", name, err)
+		}
 		if u, err := url.Parse(bk.Endpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") {
 			return nil, fmt.Errorf("%s: backup.endpoint must be a URL like https://<account id>.r2.cloudflarestorage.com, got %q", name, bk.Endpoint)
 		}

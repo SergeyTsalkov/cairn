@@ -68,6 +68,8 @@ interval_minutes = 60
 endpoint = ""
 region = "auto"
 bucket = ""
+# Two different values. For R2, create an API token and copy its "Access Key
+# ID" and "Secret Access Key", not its "Token value".
 access_key_id = ""
 secret_access_key = ""
 prefix = "cairn/settings/"

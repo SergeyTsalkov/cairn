@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -195,5 +196,31 @@ func TestErrorsHideSecrets(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		t.Logf("%s: %v", name, err)
+	}
+}
+
+func TestAccessKey(t *testing.T) {
+	const pasted = "Zm9v/YmFyYmF6/cXV4+cXV1eA="
+	base := "[database]\nhost = \"h\"\nuser = \"u\"\ndb = \"d\"\n[backup]\nendpoint = \"https://x.example\"\nbucket = \"b\"\n"
+	for _, tc := range []struct {
+		id, secret string
+		want       error
+	}{
+		{"0123456789abcdef0123456789abcdef", "s/e+c=", nil}, // R2; secrets may hold anything
+		{"AKIAIOSFODNN7EXAMPLE", "s", nil},
+		{"my-minio_user.1", "s", nil},
+		{pasted, pasted, ErrKeysSame},
+		{"abc", "abc", ErrKeysSame},
+		{pasted, "s", ErrBadAccessKey},
+		{"abc ", "s", ErrBadAccessKey},
+		{"a,b", "s", ErrBadAccessKey},
+	} {
+		_, err := Parse([]byte(base+"access_key_id = \""+tc.id+"\"\nsecret_access_key = \""+tc.secret+"\"\n"), "t")
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%q: got %v, want %v", tc.id, err, tc.want)
+		}
+		if err != nil && (!strings.Contains(err.Error(), "backup.access_key_id") || strings.Contains(err.Error(), pasted)) {
+			t.Errorf("%q: message: %v", tc.id, err)
+		}
 	}
 }

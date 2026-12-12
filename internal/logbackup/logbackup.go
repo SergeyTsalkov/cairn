@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cairn/internal/backup"
+	"cairn/internal/config"
 )
 
 // Delay is how long after a day ends (UTC) its logs are uploaded, so that
@@ -67,6 +68,7 @@ func (c *Config) Check() error {
 		c.Prefix += "/"
 	}
 	u, err := url.Parse(c.Endpoint)
+	keyErr := config.CheckAccessKey(c.AccessKeyID, c.SecretAccessKey)
 	switch {
 	case c.Endpoint == "":
 		return errors.New("Enter the bucket's endpoint.")
@@ -76,6 +78,10 @@ func (c *Config) Check() error {
 		return errors.New("Enter the bucket's name: 3 to 63 lowercase letters, digits, dots and dashes.")
 	case c.AccessKeyID == "":
 		return errors.New("Enter the access key ID.")
+	case errors.Is(keyErr, config.ErrKeysSame):
+		return errors.New("The access key ID and secret access key are the same. They should be two different values.")
+	case keyErr != nil:
+		return errors.New("The access key ID can only contain letters, digits, dots, dashes and underscores. Check that it isn't the secret or another kind of token.")
 	case strings.ContainsAny(c.Prefix, "\\\x00") || strings.Contains(c.Prefix, "//"):
 		return errors.New("The prefix can't contain backslashes or empty folders (//).")
 	}

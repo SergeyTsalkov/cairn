@@ -123,6 +123,10 @@ func (s *Server) saveLogBackups(c fiber.Ctx) error {
 			return s.renderBackups(c, fiber.StatusUnprocessableEntity, &form, "Enter the secret access key.", nil)
 		}
 		cfg.SecretAccessKey = old.SecretAccessKey
+		// Again, now that the ID can be compared with the saved secret.
+		if err := cfg.Check(); err != nil {
+			return s.renderBackups(c, fiber.StatusUnprocessableEntity, &form, err.Error(), nil)
+		}
 	}
 
 	if c.FormValue("action") == "test" {

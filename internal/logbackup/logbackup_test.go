@@ -308,6 +308,8 @@ func TestCheck(t *testing.T) {
 		"not a url":     {Endpoint: "x.example", Bucket: "logs", AccessKeyID: "k"},
 		"bucket":        {Endpoint: "https://x.example", Bucket: "Logs!", AccessKeyID: "k"},
 		"no key":        {Endpoint: "https://x.example", Bucket: "logs"},
+		"key as secret": {Endpoint: "https://x.example", Bucket: "logs", AccessKeyID: "k", SecretAccessKey: " k"},
+		"base64 key":    {Endpoint: "https://x.example", Bucket: "logs", AccessKeyID: "ab/cd+ef="},
 		"empty folder":  {Endpoint: "https://x.example", Bucket: "logs", AccessKeyID: "k", Prefix: "a//b"},
 		"ftp":           {Endpoint: "ftp://x.example", Bucket: "logs", AccessKeyID: "k"},
 	} {
