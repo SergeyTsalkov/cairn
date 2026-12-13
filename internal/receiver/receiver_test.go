@@ -500,3 +500,15 @@ func TestUsageCounts(t *testing.T) {
 		t.Errorf("other account has %d usage rows", other)
 	}
 }
+
+func TestStatsLine(t *testing.T) {
+	for want, got := range map[string]string{
+		"udp/15514 (nodes): 194 received, 146 filtered out, 47 stored":                                      statsLine("udp/15514", "nodes", 194, 146, 0, 0, 0, 47),
+		"tcp/1 (x): 10 received, 2 not syslog, 3 from unknown systems dropped, 1 FAILED to store, 4 stored": statsLine("tcp/1", "x", 10, 0, 2, 3, 1, 4),
+		"tcp/1 (x): 0 received, 5 stored":                                                                   statsLine("tcp/1", "x", 0, 0, 0, 0, 0, 5),
+	} {
+		if got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+}

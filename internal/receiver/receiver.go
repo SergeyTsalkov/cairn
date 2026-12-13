@@ -79,9 +79,13 @@ type intake struct {
 	cfg    atomic.Pointer[intakeConfig]
 	stop   func() // stops listening and closes its connections
 
-	received atomic.Int64 // parsed OK and handed to the writer
+	// received counts every message that arrived; the others are parts of
+	// it. stored can lag received a moment, since events are stored in
+	// batches: one arriving just before the stats are logged is counted as
+	// stored in the next minute's line.
+	received atomic.Int64
 	junk     atomic.Int64 // didn't parse as syslog
-	filtered atomic.Int64 // dropped by a log filter
+	filtered atomic.Int64 // matched one of the intake's log filters: discarded, as intended
 	unknown  atomic.Int64 // dropped: system not known and auto_add off
 	stored   atomic.Int64
 	failed   atomic.Int64 // insert failed with the database up
@@ -303,6 +307,7 @@ func (r *Receiver) serveTCP(ln net.Listener, in *intake) {
 // to the writer.
 func (r *Receiver) handle(in *intake, raw []byte, src netip.AddrPort) {
 	now := time.Now()
+	in.received.Add(1)
 	m, err := r.parser.Parse(raw)
 	if err != nil {
 		in.junk.Add(1)
@@ -313,7 +318,6 @@ func (r *Receiver) handle(in *intake, raw []byte, src netip.AddrPort) {
 		in.filtered.Add(1)
 		return
 	}
-	in.received.Add(1)
 	r.events <- event{in: in, cfg: c, received: now, src: src, raw: raw, msg: m}
 }
 
@@ -368,19 +372,25 @@ func (r *Receiver) logStats() {
 		if rec+junk+unk+stored+failed+filtered == 0 {
 			continue
 		}
-		line := fmt.Sprintf("%s (%s): %d received, %d stored", in.listen, in.settings().Name, rec, stored)
-		if filtered > 0 {
-			line += fmt.Sprintf(", %d dropped by log filters", filtered)
-		}
-		if junk > 0 {
-			line += fmt.Sprintf(", %d not syslog", junk)
-		}
-		if unk > 0 {
-			line += fmt.Sprintf(", %d from unknown systems dropped", unk)
-		}
-		if failed > 0 {
-			line += fmt.Sprintf(", %d FAILED to store", failed)
-		}
-		log.Print(line)
+		log.Print(statsLine(in.listen, in.settings().Name, rec, filtered, junk, unk, failed, stored))
 	}
+}
+
+// statsLine describes a minute of an intake's traffic, e.g. "udp/15514
+// (nodes): 194 received, 146 filtered out, 47 stored".
+func statsLine(listen, name string, received, filtered, junk, unknown, failed, stored int64) string {
+	line := fmt.Sprintf("%s (%s): %d received", listen, name, received)
+	if filtered > 0 {
+		line += fmt.Sprintf(", %d filtered out", filtered)
+	}
+	if junk > 0 {
+		line += fmt.Sprintf(", %d not syslog", junk)
+	}
+	if unknown > 0 {
+		line += fmt.Sprintf(", %d from unknown systems dropped", unknown)
+	}
+	if failed > 0 {
+		line += fmt.Sprintf(", %d FAILED to store", failed)
+	}
+	return line + fmt.Sprintf(", %d stored", stored)
 }
