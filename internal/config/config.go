@@ -2,9 +2,7 @@
 package config
 
 import (
-	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -13,9 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"cairn/internal/cloudflare"
+	"cairn/internal/conffile"
 	"cairn/internal/netfilter"
 )
 
@@ -147,26 +144,8 @@ func Load(path string) (*Config, error) {
 // Parse validates config bytes; name is used in error messages.
 func Parse(b []byte, name string) (*Config, error) {
 	var c Config
-	dec := toml.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields() // catch typos like "sesion_key"
-	if err := dec.Decode(&c); err != nil {
-		var sm *toml.StrictMissingError
-		if errors.As(err, &sm) {
-			// Not sm.String(): it quotes the lines around each mistake, which
-			// can hold passwords and keys.
-			var unknown []string
-			for _, e := range sm.Errors {
-				line, _ := e.Position()
-				unknown = append(unknown, fmt.Sprintf("%s (line %d)", strings.Join(e.Key(), "."), line))
-			}
-			return nil, fmt.Errorf("%s: unknown setting: %s", name, strings.Join(unknown, ", "))
-		}
-		var de *toml.DecodeError
-		if errors.As(err, &de) {
-			line, _ := de.Position()
-			return nil, fmt.Errorf("%s: line %d: %w", name, line, err)
-		}
-		return nil, fmt.Errorf("%s: %w", name, err)
+	if err := conffile.Decode(b, name, &c); err != nil {
+		return nil, err
 	}
 
 	d := &c.Database

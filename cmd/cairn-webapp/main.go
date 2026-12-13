@@ -15,6 +15,7 @@ import (
 
 	"cairn/internal/alerts"
 	"cairn/internal/backup"
+	"cairn/internal/conffile"
 	"cairn/internal/config"
 	"cairn/internal/db"
 	"cairn/internal/deletions"
@@ -26,7 +27,7 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load(config.PathFromArgs())
+	cfg, err := config.Load(conffile.PathFromArgs("config.toml"))
 	if err != nil {
 		log.Fatal(err)
 	}

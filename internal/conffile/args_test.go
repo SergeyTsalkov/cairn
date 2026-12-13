@@ -1,4 +1,4 @@
-package config
+package conffile
 
 import (
 	"io"
@@ -18,7 +18,7 @@ func TestPathFromArgs(t *testing.T) {
 		"-confg a":         "",
 		"-h":               "",
 	} {
-		got, err := pathFromArgs("prog", strings.Fields(args), io.Discard)
+		got, err := pathFromArgs("prog", strings.Fields(args), "config.toml", io.Discard)
 		if got != want || (err != nil) != (want == "") {
 			t.Errorf("%q: got %q, %v", args, got, err)
 		}

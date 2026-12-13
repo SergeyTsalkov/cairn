@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"cairn/internal/conffile"
 	"cairn/internal/config"
 	"cairn/internal/db"
 	"cairn/internal/intakes"
@@ -20,7 +21,7 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load(config.PathFromArgs())
+	cfg, err := config.Load(conffile.PathFromArgs("config.toml"))
 	if err != nil {
 		log.Fatal(err)
 	}

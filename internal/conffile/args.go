@@ -1,4 +1,6 @@
-package config
+// Package conffile has what Cairn's programs share about their config
+// files: finding the file from the command line, and reading TOML strictly.
+package conffile
 
 import (
 	"errors"
@@ -10,9 +12,9 @@ import (
 
 // PathFromArgs reads the command line of a program whose only argument is
 // its config file: "prog path" or "prog -config path", or neither for
-// ./config.toml. On a mistake it prints the usage and exits.
-func PathFromArgs() string {
-	path, err := pathFromArgs(os.Args[0], os.Args[1:], os.Stderr)
+// defaultPath. On a mistake it prints the usage and exits.
+func PathFromArgs(defaultPath string) string {
+	path, err := pathFromArgs(os.Args[0], os.Args[1:], defaultPath, os.Stderr)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		os.Exit(0)
@@ -22,10 +24,10 @@ func PathFromArgs() string {
 	return path
 }
 
-func pathFromArgs(prog string, args []string, out io.Writer) (string, error) {
+func pathFromArgs(prog string, args []string, defaultPath string, out io.Writer) (string, error) {
 	fs := flag.NewFlagSet(prog, flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprintf(out, "usage: %s [config.toml]\n", prog) }
+	fs.Usage = func() { fmt.Fprintf(out, "usage: %s [%s]\n", prog, defaultPath) }
 	path := fs.String("config", "", "path to config file")
 	if err := fs.Parse(args); err != nil {
 		return "", err
@@ -42,5 +44,5 @@ func pathFromArgs(prog string, args []string, out io.Writer) (string, error) {
 	case *path != "":
 		return *path, nil
 	}
-	return "config.toml", nil
+	return defaultPath, nil
 }

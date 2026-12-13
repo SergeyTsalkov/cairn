@@ -33,6 +33,7 @@ searches and alerts.
 | `cairn-receiver` | Listens on every intake's port, parses and stores logs in batches, and keeps the monthly log partitions (creating new ones, dropping expired ones). Picks up new or changed intakes within seconds. | Always, one copy |
 | `cairn-webapp` | The web app. Also runs alerts, deletions requested in the app, settings backups and accounts' log backups. | Always |
 | `cairnctl` | Admin tool: database migrations, accounts and logins, backups and restores. | When needed |
+| `cairn-tail` | Follows log files on other machines and sends their new lines to an intake. Has its own config file. | On each machine whose files you want |
 | `cairn-loggen` | Sends a stream of fake syslog, for testing. | When needed |
 
 The first three read the same TOML config file, `./config.toml` by default,
@@ -210,6 +211,46 @@ file like `/etc/rsyslog.d/90-cairn.conf` containing:
 
 Use `@@` for TCP. Systems are named by the hostname in their messages, and
 show up on the dashboard as they first send.
+
+### Log files: cairn-tail
+
+For programs that write their own log files rather than to syslog, run
+`cairn-tail` on the same machine. It follows the files and sends each new
+line to an intake, named after the file it came from.
+
+1. Build it for the machine, for example `GOOS=linux GOARCH=amd64 go build
+   -o bin/linux/ ./cmd/cairn-tail`, and copy `bin/linux/cairn-tail` there.
+   It's a single file with nothing else to install.
+2. Copy `cairn-tail.example.toml` next to it as `cairn-tail.toml`, and set
+   the intake's address and port, and the files or folders to follow. The
+   example explains every setting.
+3. Run `cairn-tail /path/to/cairn-tail.toml`, as the user that owns the
+   log files, and keep it running as you would the receiver (see Running).
+   It only logs problems.
+
+What to expect:
+
+- **Rotation is handled,** both by renaming and by copying and truncating.
+  After a rename, the old file's last lines are still sent, before the new
+  file's.
+- **Restarts resume where they left off.** Lines written while it was
+  stopped are sent when it starts again. Positions are kept in
+  `cairn-tail.state`, next to the config file.
+- **New config entries start at the end** of the files they find, so
+  adding one doesn't send years of old logs. Files that appear later are
+  sent from the start.
+- **UDP by default, TCP if you choose.** Set `protocol` to match the
+  intake. Over UDP, lines can be lost without notice if the intake is down
+  or the network drops them, and long lines are cut to 8 KiB. Over TCP, if
+  the intake can't be reached, lines wait in their files and are sent once
+  it's back: after a broken connection a few may arrive twice, but none are
+  lost.
+- **Times are when a line was read,** within a second of it being written,
+  except after an outage, when a backlog arrives with the time it was sent.
+- **Each line is one event.** A multi-line stack trace arrives as one event
+  per line. Over TCP, lines over 63 KiB are cut to that.
+- **Linux and macOS.** It checks files once a second rather than relying on
+  filesystem notifications.
 
 ## Backups
 

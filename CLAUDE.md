@@ -73,6 +73,23 @@ file covers how the code is meant to be changed.
 - **A system or group scope is `?system=`/`?group=`,** shown on the viewer's
   picker button. It's separate from the search box.
 
+## cairn-tail
+
+- **It runs on other people's machines,** so it imports none of the server's
+  packages: only `internal/tail`, `internal/conffile` and `internal/syslog`.
+  Check with `go list -deps ./cmd/cairn-tail`.
+- **Over TCP, no line may be lost or sent twice in normal operation.** A file's
+  position moves on only once its lines are sent. Files are known by device
+  and inode, plus a hash of their first bytes, never by name alone. Changes
+  to following or rotation need a test in `tail_test.go`, and
+  `TestEndToEnd` must keep passing.
+- **Files are checked on a timer,** not with inotify or other per-OS
+  notifications. That was weighed and decided: the timer costs about 0.4%
+  of a core for 100 files at 1 s. inotify misses changes on network and
+  some container mounts, and its queue can overflow, so a timer would still
+  be needed as a fallback. It would also need separate code and testing for
+  each OS.
+
 ## Database
 
 - **pgx with plain SQL,** no ORM, and goose migrations embedded in

@@ -1,0 +1,55 @@
+# cairn-tail: follows log files and sends each new line to a Cairn intake
+# (or any syslog server). Run it as: cairn-tail /path/to/cairn-tail.toml
+#
+# Relative paths in this file are relative to the file's own folder.
+
+# The name lines are sent from. Default: this machine's name.
+# hostname = "web-01"
+
+# Sent with every line. Defaults "user" and "info".
+# facility = "user"
+# severity = "info"
+
+# How often to check files for new lines, in seconds: 0.1 to 10, with
+# decimals allowed. Default 1.
+# interval_seconds = 0.25
+
+# Records how far each file has been read, so a restart resumes where it
+# left off. Default: cairn-tail.state, in the same folder as this file.
+# state_file = "cairn-tail.state"
+
+# Lines matching any of these regular expressions aren't sent.
+# exclude_lines = ['^GET /healthz ']
+
+[destination]
+host = "logs.example.com"
+port = 51234
+# "udp" (the default) or "tcp". Use the intake's protocol. Over UDP, lines
+# can be lost without notice, and are cut to 8 KiB; TCP doesn't lose lines
+# and allows up to 63 KiB.
+protocol = "udp"
+
+# Each [[files]] entry is a file, a folder, or a path with wildcards (*, ?)
+# matching either. Lines are sent with the file's name as the program name,
+# unless the entry sets a tag.
+#
+# A folder's files are all followed, including in subfolders and ones
+# created later, except rotated and compressed files (app.log.1,
+# app.log-20261213, *.gz). When cairn-tail first sees an entry, it starts at
+# the end of the files already there; files that appear later are read from
+# their start.
+
+[[files]]
+path = "/home/myapp/logs/production.log"
+
+[[files]]
+path = "/home/myapp/shared/log/"
+# Only file names matching these patterns. They replace the default rule
+# that skips rotated files, so pick patterns that exclude those.
+match = ["apache*.log", "*_error.log"]
+# Leave out subfolders. Default true.
+recursive = false
+# Skip files whose full path matches any of these regular expressions.
+exclude = ['/tmp/']
+# The program name to send lines under. Default: each file's own name.
+tag = "apache"
