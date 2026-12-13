@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"log"
 	"os"
 	"os/signal"
@@ -21,10 +20,7 @@ import (
 )
 
 func main() {
-	configPath := flag.String("config", "config.toml", "path to config file")
-	flag.Parse()
-
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(config.PathFromArgs())
 	if err != nil {
 		log.Fatal(err)
 	}

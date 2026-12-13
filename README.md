@@ -35,9 +35,11 @@ searches and alerts.
 | `cairnctl` | Admin tool: database migrations, accounts and logins, backups and restores. | When needed |
 | `cairn-loggen` | Sends a stream of fake syslog, for testing. | When needed |
 
-All of them read the same TOML config file (`-config path`, default
-`./config.toml`) and share one PostgreSQL database. The receiver and webapp
-restart independently, so restarting the webapp never interrupts logging.
+The first three read the same TOML config file, `./config.toml` by default,
+and share one PostgreSQL database. To use another file, run
+`cairn-receiver path`, `cairn-webapp path` or `cairnctl -config path <command>`.
+The receiver and webapp restart independently, so restarting the webapp never
+interrupts logging.
 
 Accounts and logins are created only with `cairnctl`; there's no sign-up page
 and no password reset by email. Everything else (intakes, groups, searches,
@@ -130,7 +132,7 @@ keeps a program running on your servers: systemd, supervisord, runit, a
 container, or even a `tmux` session. Each needs:
 
 - **The command:**
-  `/opt/cairn/bin/cairn-receiver -config /etc/cairn/config.toml`, and the same
+  `/opt/cairn/bin/cairn-receiver /etc/cairn/config.toml`, and the same
   for `cairn-webapp`.
 - **To run as the `cairn` user,** not root.
 - **To restart if it exits.** Both exit on startup errors (a bad config,
@@ -144,8 +146,8 @@ Both log to standard output.
 For example, with tmux:
 
 ```sh
-sudo -u cairn env SHELL=/bin/sh tmux new-session -d -s cairn-receiver '/opt/cairn/bin/cairn-receiver -config /etc/cairn/config.toml'
-sudo -u cairn env SHELL=/bin/sh tmux new-session -d -s cairn-webapp   '/opt/cairn/bin/cairn-webapp -config /etc/cairn/config.toml'
+sudo -u cairn env SHELL=/bin/sh tmux new-session -d -s cairn-receiver '/opt/cairn/bin/cairn-receiver /etc/cairn/config.toml'
+sudo -u cairn env SHELL=/bin/sh tmux new-session -d -s cairn-webapp   '/opt/cairn/bin/cairn-webapp /etc/cairn/config.toml'
 sudo -u cairn tmux attach -t cairn-webapp      # to watch its output; Ctrl-B D to leave it running
 ```
 

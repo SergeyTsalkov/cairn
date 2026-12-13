@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"flag"
 	"log"
 	"net"
 	"os"
@@ -27,10 +26,7 @@ import (
 )
 
 func main() {
-	configPath := flag.String("config", "config.toml", "path to config file")
-	flag.Parse()
-
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(config.PathFromArgs())
 	if err != nil {
 		log.Fatal(err)
 	}
