@@ -24,15 +24,19 @@
 .brand-mark { width: 1.45rem; height: 1.4rem; margin-right: .5rem; }
 .topnav { display: flex; align-items: stretch; margin: 0; padding: 0; list-style: none; }
 .topnav > li { display: flex; }
-.topnav a, .topnav button, .topnav .account span {
+.topnav a, .topnav button {
   display: flex; align-items: center; padding: 0 1.1rem;
   color: #c9dcf2; text-decoration: none; font-size: 1.05rem;
   border: 0; background: none;
 }
 .topnav a:hover, .topnav button:hover { background: var(--lg-blue-hi); color: #fff; }
 .topnav a.active { background: var(--lg-blue-hi); color: #fff; }
-.topnav .account { border-left: 1px solid var(--lg-blue-line); }
-.topnav .account span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; line-height: 3.25rem; }
+/* The account name is a label, not a link: smaller and dimmer. */
+.topnav .account {
+  align-items: center; padding: 0 1rem 0 1.1rem; cursor: default;
+  border-left: 1px solid var(--lg-blue-line); color: #8fb2da; font-size: .85rem;
+}
+.topnav .account span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topnav form { display: flex; margin: 0; border-left: 1px solid var(--lg-blue-line); }
 .topnav button { font-size: 1.3rem; }
 
