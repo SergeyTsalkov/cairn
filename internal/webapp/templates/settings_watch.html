@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="settings">
+  {{template "settingsmenu" .}}
+  <div class="settings-body">
+    <p>Your <a href="/watch">Watch</a> page shows new matches of the saved searches you pick there, with the
+       <i class="bi bi-binoculars"></i> button. These settings, like the searches you pick, are just for you.</p>
+    <form method="post">
+      <h2 class="bar-heading">Looking back</h2>
+      <label class="form-label" for="days">Show matches from the last</label>
+      <select class="form-select w-auto mb-1" id="days" name="days">
+        {{range .DayChoices}}<option value="{{.}}"{{if eq . $.Days}} selected{{end}}>{{.}} day{{if ne . 1}}s{{end}}</option>{{end}}
+      </select>
+      <p class="form-text mb-4">Older matches drop off the page, and stop counting as new.</p>
+
+      <h2 class="bar-heading">Marking seen</h2>
+      <div class="form-check mb-1">
+        <input class="form-check-input" type="checkbox" id="auto_seen" name="auto_seen" value="1"{{if .Login.Prefs.WatchAutoSeen}} checked{{end}}>
+        <label class="form-check-label" for="auto_seen">Mark new lines seen when I look at the Watch page</label>
+      </div>
+      <p class="form-text ms-4">While the page is open in the front tab, new lines are marked seen as they arrive,
+        so the count and the red tab icon only appear while you're looking elsewhere. New lines stay highlighted
+        until you reload. Unticked, new lines stay new until you use <em>Mark all seen</em>.</p>
+      <div class="form-foot"><button class="btn btn-primary">Save Settings</button></div>
+    </form>
+  </div>
+</div>
+{{end}}

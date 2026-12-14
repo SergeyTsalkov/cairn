@@ -19,6 +19,10 @@ searches and alerts.
 - **Viewing:** a live tail that also scrolls back through history, a
   dashboard of groups and saved searches, and a search language with fields,
   phrases, wildcards and `OR`.
+- **Watch page:** each login picks saved searches, across groups, whose new
+  matches it wants in one stream, meant to be left open in a tab. New lines are
+  counted in its title, and its tab icon turns red, until marked seen. Lines
+  that have been dealt with can be dismissed.
 - **Alerts:** a saved search checked every 1 minute to 1 day, firing on "at
   least N new matches" or "no new matches", sent to a webhook whose body and
   headers you can shape.

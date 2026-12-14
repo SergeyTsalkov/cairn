@@ -49,15 +49,37 @@ func (s *Server) live(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).SendString("missing or bad cursor")
 	}
 
+	store := events.NewStore(s.db)
+	page := s.pages["logs"]
+	return s.liveStream(c, l.AccountID, cursor, func(ctx context.Context, cursor events.Cursor) (string, events.Cursor, error) {
+		evs, skipped, err := store.Since(ctx, f, cursor, liveBatch)
+		if err != nil || len(evs) == 0 {
+			return "", cursor, err
+		}
+		last := evs[len(evs)-1]
+		var buf bytes.Buffer
+		if err := page.ExecuteTemplate(&buf, "live", map[string]any{
+			"Events": eventViews(evs, loc, p, prefs), "Skipped": skipped,
+		}); err != nil {
+			return "", cursor, err
+		}
+		next := events.Cursor{At: maxTime(cursor.At, last.ReceivedAt), ID: last.ID}
+		return sseMessage("events", last.Cursor().String(), buf.String()), next, nil
+	})
+}
+
+// liveStream runs a live view's Server-Sent Events stream: it calls poll
+// when events may have arrived, and sends what poll returns, if anything.
+// poll gets the cursor it last returned. The stream runs after the handler
+// returns, so poll must use nothing from c.
+func (s *Server) liveStream(c fiber.Ctx, accountID int64, cursor events.Cursor,
+	poll func(ctx context.Context, cursor events.Cursor) (msg string, next events.Cursor, err error)) error {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("X-Accel-Buffering", "no") // ask proxies not to buffer
-	store := events.NewStore(s.db)
-	page := s.pages["logs"]
 
-	// The stream runs after the handler returns, so it uses nothing from c.
 	return c.SendStreamWriter(func(w *bufio.Writer) {
-		wake, unsubscribe := s.hub.subscribe(l.AccountID)
+		wake, unsubscribe := s.hub.subscribe(accountID)
 		defer unsubscribe()
 		end := time.NewTimer(liveMaxAge)
 		defer end.Stop()
@@ -80,7 +102,7 @@ func (s *Server) live(c fiber.Ctx) error {
 		check := func() bool {
 			lastCheck = time.Now()
 			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
-			evs, skipped, err := store.Since(ctx, f, cursor, liveBatch)
+			msg, next, err := poll(ctx, cursor)
 			cancel()
 			if err != nil {
 				if s.ctx.Err() == nil {
@@ -88,19 +110,8 @@ func (s *Server) live(c fiber.Ctx) error {
 				}
 				return true // try again later
 			}
-			if len(evs) == 0 {
-				return true
-			}
-			last := evs[len(evs)-1]
-			cursor = events.Cursor{At: maxTime(cursor.At, last.ReceivedAt), ID: last.ID}
-			var buf bytes.Buffer
-			if err := page.ExecuteTemplate(&buf, "live", map[string]any{
-				"Events": eventViews(evs, loc, p, prefs), "Skipped": skipped,
-			}); err != nil {
-				log.Printf("live view: rendering: %v", err)
-				return false
-			}
-			return send(sseMessage("events", last.Cursor().String(), buf.String()))
+			cursor = next
+			return msg == "" || send(msg)
 		}
 
 		if !send("retry: 2000\n\n") || !check() {

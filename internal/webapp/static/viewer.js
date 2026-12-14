@@ -117,9 +117,10 @@
   }
 
   // Tab icon: a dot while new events arrived in a background tab (a
-  // preference, on by default).
-  // The page gives both icons' versioned URLs.
+  // preference, on by default). The page gives the icons' versioned URLs.
+  // On the Watch page, its own script looks after the icon.
   var favicon = document.getElementById('favicon');
+  if (stream.dataset.watch) favicon = null;
   var plainIcon = favicon && favicon.getAttribute('href');
   function markNew() {
     if (favicon && favicon.dataset.new && document.body.dataset.favicon && document.hidden) favicon.href = favicon.dataset.new;

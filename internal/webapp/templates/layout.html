@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{with .Title}}{{.}} · {{end}}Cairn</title>
+<title>{{with .WatchCount}}({{watchcount .}}) {{end}}{{with .Title}}{{.}} · {{end}}Cairn</title>
 {{with .Refresh}}<meta http-equiv="refresh" content="{{.}}">{{end}}
 {{/* Bootstrap 5.3.9 and Bootstrap Icons 1.13.1 from cdnjs. The integrity hashes make
      browsers refuse a modified file. To upgrade, take the new URL and hash from
@@ -17,19 +17,25 @@
       integrity="sha512-t7Few9xlddEmgd3oKZQahkNI4dS6l80+eGEzFQiqtyVYdvcSG2D3Iub77R20BdotfRPA9caaRkg1tyaJiPmO0g=="
       crossorigin="anonymous" referrerpolicy="no-referrer">
 <link rel="stylesheet" href="{{asset "app.css"}}">
-<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml" id="favicon" data-new="{{asset "favicon-new.svg"}}">
+{{/* The tab icon: on the Watch page, the alert icon while something is
+     new, which also shows on pinned tabs. Only the Watch page counts. */}}
+<link rel="icon" href="{{if .WatchCount}}{{asset "favicon-alert.svg"}}{{else}}{{asset "favicon.svg"}}{{end}}" type="image/svg+xml" id="favicon"
+      data-plain="{{asset "favicon.svg"}}" data-new="{{asset "favicon-new.svg"}}" data-alert="{{asset "favicon-alert.svg"}}">
 <script src="{{asset "app.js"}}" defer></script>
-{{if eq .Nav "logs"}}<script src="{{asset "viewer.js"}}" defer></script>{{end}}
+{{if .Stream}}<script src="{{asset "viewer.js"}}" defer></script>{{end}}
+{{if eq .Nav "watch"}}<script src="{{asset "watch.js"}}" defer></script>{{end}}
 </head>
-<body class="{{if eq .Nav "logs"}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}{{with .Login}}{{if .Prefs.Favicon}} data-favicon="1"{{end}}{{end}}>
+<body class="{{if .Stream}}viewer{{else}}page{{end}}"{{with .TZ}} data-tz="{{.}}"{{end}}{{with .Login}}{{if .Prefs.Favicon}} data-favicon="1"{{end}}{{end}}>
 <nav class="topbar">
   <a class="brand" href="/"><svg class="brand-mark" viewBox="4 6 24 23" aria-hidden="true"><ellipse cx="16" cy="24.2" rx="10" ry="3.9" fill="#9cc8f5"/><ellipse cx="15.2" cy="17.4" rx="7.2" ry="3.3" fill="#c9e2fa"/><ellipse cx="16.4" cy="11.2" rx="4.6" ry="2.8" fill="#fff"/></svg>cairn</a>
   {{with .Login}}
   <ul class="topnav">
-    <li><a href="/"{{if eq $.Nav "dashboard"}} class="active"{{end}}>Dashboard</a></li>
-    <li><a href="/logs"{{if eq $.Nav "logs"}} class="active"{{end}}>Events</a></li>
-    <li><a href="/alerts"{{if eq $.Nav "alerts"}} class="active"{{end}}>Alerts</a></li>
-    <li><a href="/settings"{{if eq $.Nav "settings"}} class="active"{{end}}>Settings</a></li>
+    {{/* On phones the items show as icons, with their names as tooltips. */}}
+    <li><a href="/"{{if eq $.Nav "dashboard"}} class="active"{{end}} aria-label="Dashboard"><i class="bi bi-grid-1x2" title="Dashboard"></i><span class="lbl">Dashboard</span></a></li>
+    <li><a href="/logs"{{if eq $.Nav "logs"}} class="active"{{end}} aria-label="Events"><i class="bi bi-list-ul" title="Events"></i><span class="lbl">Events</span></a></li>
+    <li><a href="/watch"{{if eq $.Nav "watch"}} class="active"{{end}} aria-label="Watch"><i class="bi bi-binoculars" title="Watch"></i><span class="lbl">Watch</span>{{with $.WatchCount}} <span class="watch-count" title="New on your Watch page">{{watchcount .}}</span>{{end}}</a></li>
+    <li><a href="/alerts"{{if eq $.Nav "alerts"}} class="active"{{end}} aria-label="Alerts"><i class="bi bi-bell" title="Alerts"></i><span class="lbl">Alerts</span></a></li>
+    <li><a href="/settings"{{if eq $.Nav "settings"}} class="active"{{end}} aria-label="Settings"><i class="bi bi-gear" title="Settings"></i><span class="lbl">Settings</span></a></li>
     <li class="account" title="{{.Display}} ({{.Email}})"><span>{{.AccountName}}</span></li>
     <li>
       <form method="post" action="/logout">
@@ -39,7 +45,7 @@
   </ul>
   {{end}}
 </nav>
-{{if eq .Nav "logs"}}
+{{if .Stream}}
 {{template "content" .}}
 {{else}}
 {{with .Heading}}<header class="pagehead"><div class="container-xl">
@@ -59,6 +65,7 @@
 <nav class="settings-menu list-group">
   <a class="list-group-item{{if eq .Menu "profile"}} active{{end}}" href="/settings/profile">Profile</a>
   <a class="list-group-item{{if eq .Menu "viewer"}} active{{end}}" href="/settings/viewer">Event Viewer</a>
+  <a class="list-group-item{{if eq .Menu "watch"}} active{{end}}" href="/settings/watch">Watch</a>
   <a class="list-group-item{{if eq .Menu "members"}} active{{end}}" href="/settings/members">Members</a>
   <a class="list-group-item{{if eq .Menu "intakes"}} active{{end}}" href="/settings/intakes">Intakes</a>
   <a class="list-group-item{{if eq .Menu "usage"}} active{{end}}" href="/settings/usage">Usage</a>
@@ -80,4 +87,39 @@
   <tr><td><code>severity:err</code></td><td>err or worse: emerg, alert, crit, err, warning, notice, info, debug</td></tr>
   <tr><td><code>facility:auth</code></td><td>that facility, e.g. kern, daemon, local0</td></tr>
 </table>
+{{end}}
+
+{{/* evs is the stream's events, oldest first: for the event viewer, and
+     for the Watch page with each event's labels, new mark and dismiss
+     button. */}}
+{{define "evs"}}
+{{range .}}
+  <details class="ev{{if .New}} new{{end}}" data-cursor="{{.Cursor}}" data-id="{{.ID}}">
+    <summary>{{if .Watch}}<button class="ev-dismiss" form="dismiss-form" name="at" value="{{.Cursor}}" title="Dismiss: hide this line from your Watch page" aria-label="Dismiss"><i class="bi bi-x-lg"></i></button>{{end}}<span class="t" title="{{.Time}}">{{.Short}}</span> {{range .Labels}}<a class="wl wl-{{.Color}}" href="{{.URL}}" title="Matched the saved search “{{.Name}}”">{{.Name}}</a> {{end}}<a class="h" href="{{.SystemURL}}">{{.System}}</a> {{if .ProgramURL}}<a class="p" href="{{.ProgramURL}}">{{.AppName}}:</a> {{end}}<span class="m">{{range .Parts}}{{if .URL}}<a class="ip" href="{{.URL}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span></summary>
+    <div class="ev-detail">
+      <pre class="raw">{{.Raw}}</pre>
+      <dl>
+        <dt>Received</dt><dd>{{.Time}}</dd>
+        {{with .SentAt}}<dt>Sender's time</dt><dd>{{.}}</dd>{{end}}
+        <dt>System</dt><dd><a href="{{.SystemURL}}">{{.System}}</a>{{if and .Hostname (ne .Hostname .System)}} (hostname {{.Hostname}}){{end}}</dd>
+        <dt>Source</dt><dd>{{.SourceIP}}{{if .SourcePort}}:{{.SourcePort}}{{end}}</dd>
+        <dt>Intake</dt><dd>{{if .Intake}}{{.Intake}}{{else}}(deleted){{end}}</dd>
+        <dt>Facility</dt><dd>{{.FacName}}</dd>
+        <dt>Severity</dt><dd>{{.SevName}}</dd>
+        {{with .ProcID}}<dt>Process ID</dt><dd>{{.}}</dd>{{end}}
+        {{with .MsgID}}<dt>Message ID</dt><dd>{{.}}</dd>{{end}}
+        {{with .SD}}<dt>Structured data</dt><dd><pre class="sd">{{.}}</pre></dd>{{end}}
+      </dl>
+      <a href="{{.ContextURL}}">Show {{.System}} around this time</a>
+    </div>
+  </details>
+  {{end}}
+{{end}}
+
+{{/* live is one update of a live view (the event viewer or the Watch page):
+     new events, after a note if some were skipped because they arrived
+     faster than anyone could read them. */}}
+{{define "live"}}
+{{if .Skipped}}<div class="stream-skip"><i class="bi bi-fast-forward"></i> Events arrived faster than they can be shown, so some were skipped. Pause, or narrow the view with a search, to see them all.</div>{{end}}
+{{template "evs" .Events}}
 {{end}}

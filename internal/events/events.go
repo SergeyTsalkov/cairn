@@ -70,6 +70,19 @@ type Filter struct {
 	// From and To bound received_at: From <= received_at < To. Required, so
 	// queries only touch the partitions they need.
 	From, To time.Time
+	// Any, if not nil, matches events that match any one of its branches,
+	// each with its own group and search (the Watch page). An empty Any
+	// matches nothing.
+	Any []Branch
+	// ExcludeIDs are events to leave out.
+	ExcludeIDs []int64
+}
+
+// Branch is one alternative of Filter.Any.
+type Branch struct {
+	GroupID int64      // 0 = any
+	Search  query.Node // nil = everything
+	AfterID int64      // only events with higher ids; 0 = any
 }
 
 type Page struct {
@@ -100,17 +113,51 @@ func (s *Store) where(ctx context.Context, f Filter, args *[]any) (string, error
 	if f.SystemID != 0 {
 		conds = append(conds, "e.system_id = "+arg(f.SystemID))
 	}
-	if f.GroupID != 0 {
-		// Look the members up first, as for host: terms, so the planner sees
-		// the actual systems.
+	more, err := s.scope(ctx, f.AccountID, f.GroupID, f.Search, arg)
+	if err != nil {
+		return "", err
+	}
+	conds = append(conds, more...)
+	if f.Any != nil {
+		var alts []string
+		for _, b := range f.Any {
+			bc, err := s.scope(ctx, f.AccountID, b.GroupID, b.Search, arg)
+			if err != nil {
+				return "", err
+			}
+			if b.AfterID > 0 {
+				bc = append(bc, "e.id > "+arg(b.AfterID))
+			}
+			if len(bc) == 0 {
+				bc = []string{"true"}
+			}
+			alts = append(alts, "("+strings.Join(bc, " AND ")+")")
+		}
+		if len(alts) == 0 {
+			alts = []string{"false"}
+		}
+		conds = append(conds, "("+strings.Join(alts, " OR ")+")")
+	}
+	if len(f.ExcludeIDs) > 0 {
+		conds = append(conds, "e.id <> ALL("+arg(f.ExcludeIDs)+")")
+	}
+	return strings.Join(conds, " AND "), nil
+}
+
+// scope returns the conditions for a group (0: any) and a search (nil:
+// any). Group members and host: systems are looked up first, so the
+// planner sees the actual systems.
+func (s *Store) scope(ctx context.Context, accountID, groupID int64, search query.Node, arg func(any) string) ([]string, error) {
+	var conds []string
+	if groupID != 0 {
 		rows, err := s.db.Query(ctx, `SELECT system_id FROM group_members WHERE account_id = $1 AND group_id = $2 ORDER BY 1`,
-			f.AccountID, f.GroupID)
+			accountID, groupID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		switch len(ids) {
 		case 0:
@@ -121,22 +168,72 @@ func (s *Store) where(ctx context.Context, f Filter, args *[]any) (string, error
 			conds = append(conds, "e.system_id = ANY("+arg(ids)+")")
 		}
 	}
-	if f.Search != nil {
+	if search != nil {
 		hosts := func(pattern string) ([]int64, error) {
 			rows, err := s.db.Query(ctx, `SELECT id FROM systems WHERE account_id = $1 AND name ILIKE $2 ORDER BY id`,
-				f.AccountID, pattern)
+				accountID, pattern)
 			if err != nil {
 				return nil, err
 			}
 			return pgx.CollectRows(rows, pgx.RowTo[int64])
 		}
-		cond, err := query.SQL(f.Search, arg, hosts)
+		cond, err := query.SQL(search, arg, hosts)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		conds = append(conds, cond)
 	}
-	return strings.Join(conds, " AND "), nil
+	return conds, nil
+}
+
+// Count counts the events matching f, stopping at limit.
+func (s *Store) Count(ctx context.Context, f Filter, limit int) (int, error) {
+	var args []any
+	where, err := s.where(ctx, f, &args)
+	if err != nil {
+		return 0, err
+	}
+	args = append(args, limit)
+	var n int
+	err = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM syslog_events e WHERE %s LIMIT $%d) x`,
+		where, len(args)), args...).Scan(&n)
+	return n, err
+}
+
+// Matching returns which of evs match f, by id. f's time range is set from
+// the events' own times.
+func (s *Store) Matching(ctx context.Context, f Filter, evs []Event) (map[int64]bool, error) {
+	out := make(map[int64]bool)
+	if len(evs) == 0 {
+		return out, nil
+	}
+	ids := make([]int64, len(evs))
+	f.From, f.To = evs[0].ReceivedAt, evs[0].ReceivedAt
+	for i, e := range evs {
+		ids[i] = e.ID
+		if e.ReceivedAt.Before(f.From) {
+			f.From = e.ReceivedAt
+		}
+		if e.ReceivedAt.After(f.To) {
+			f.To = e.ReceivedAt
+		}
+	}
+	f.To = f.To.Add(time.Microsecond)
+	var args []any
+	where, err := s.where(ctx, f, &args)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, ids)
+	rows, err := s.db.Query(ctx, fmt.Sprintf(`SELECT e.id FROM syslog_events e WHERE %s AND e.id = ANY($%d)`, where, len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	for _, id := range got {
+		out[id] = true
+	}
+	return out, err
 }
 
 const selectCols = `

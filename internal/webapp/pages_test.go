@@ -62,14 +62,14 @@ func wantRedirect(t *testing.T, resp *http.Response, body, prefix string) string
 func TestNewPagesRequireLogin(t *testing.T) {
 	h := setup(t)
 	for _, p := range []string{"/", "/setup", "/groups/new", "/groups/all", "/groups/1", "/groups/1/edit", "/systems/1",
-		"/searches/new", "/searches/1/edit", "/settings/profile", "/settings/viewer", "/settings/members",
+		"/searches/new", "/searches/1/edit", "/settings/profile", "/settings/viewer", "/settings/watch", "/settings/members",
 		"/settings/intakes", "/settings/intakes/1", "/settings/intakes/1/filters"} {
 		if resp, _ := h.get(p, ""); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
 			t.Errorf("GET %s logged out: %d %s", p, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 	for _, p := range []string{"/groups", "/groups/1", "/groups/1/delete", "/systems/1", "/searches", "/searches/1",
-		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/intakes/1", "/settings/intakes/1/filters"} {
+		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/watch", "/watch/searches", "/watch/seen", "/watch/dismiss", "/watch/dismiss-all", "/settings/intakes/1", "/settings/intakes/1/filters"} {
 		// Not a redirect for a POST: the form's data would be lost anyway.
 		if resp, _ := h.postForm(p, url.Values{"name": {"x"}}, ""); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("POST %s logged out: %d", p, resp.StatusCode)

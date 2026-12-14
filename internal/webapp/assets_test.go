@@ -10,9 +10,9 @@ import (
 func TestAssetVersions(t *testing.T) {
 	h := setup(t)
 	_, body := h.get("/login", "")
-	links := regexp.MustCompile(`(?:href|src|data-new)="(/static/[^"]+)"`).FindAllStringSubmatch(body, -1)
-	if len(links) < 4 {
-		t.Fatalf("want versioned links for app.css, app.js and both favicons, got %v", links)
+	links := regexp.MustCompile(`(?:href|src|data-new|data-alert)="(/static/[^"]+)"`).FindAllStringSubmatch(body, -1)
+	if len(links) < 5 {
+		t.Fatalf("want versioned links for app.css, app.js and the favicons, got %v", links)
 	}
 	for _, l := range links {
 		u := l[1]

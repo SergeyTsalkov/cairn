@@ -10,7 +10,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"cairn/internal/accounts"
 	"cairn/internal/intakes"
 	"cairn/internal/partitions"
 )
@@ -42,10 +41,9 @@ func (s *Server) viewerSettings(c fiber.Ctx) error {
 
 func (s *Server) saveViewerSettings(c fiber.Ctx) error {
 	on := func(k string) bool { return c.FormValue(k) != "" }
-	p := accounts.Prefs{
-		LinkIPs: on("link_ips"), LinkEmails: on("link_emails"), LinkUUIDs: on("link_uuids"), LinkURLs: on("link_urls"),
-		Favicon: on("favicon"),
-	}
+	p := loginOf(c).Prefs // keeping the preferences set elsewhere
+	p.LinkIPs, p.LinkEmails, p.LinkUUIDs, p.LinkURLs = on("link_ips"), on("link_emails"), on("link_uuids"), on("link_urls")
+	p.Favicon = on("favicon")
 	if err := s.accounts.SetPrefs(c.Context(), loginOf(c).ID, p); err != nil {
 		return err
 	}

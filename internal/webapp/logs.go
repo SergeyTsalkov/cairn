@@ -66,6 +66,11 @@ type eventView struct {
 	SystemURL  string
 	ProgramURL string    // search for this program
 	Parts      []msgPart // the message, with IP addresses linked to searches
+	// On the Watch page: the saved searches it matched, whether it's new,
+	// and a dismiss button.
+	Watch  bool
+	New    bool
+	Labels []watchLabel
 }
 
 // msgPart is a piece of a message: plain text, or an IP address with a link
@@ -273,6 +278,7 @@ func (s *Server) logs(c fiber.Ctx) error {
 		"Title":         title,
 		"SearchError":   searchError,
 		"Nav":           "logs",
+		"Stream":        true,
 		"Params":        p,
 		"Range":         rng,
 		"Ranges":        timeRanges,

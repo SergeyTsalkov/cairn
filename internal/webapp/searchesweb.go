@@ -79,7 +79,7 @@ func (s *Server) saveSearch(c fiber.Ctx) error {
 			return s.notFound(c, "That saved search doesn't exist.")
 		}
 	}
-	id, err := s.searches.Save(c.Context(), l.AccountID, sr)
+	_, err := s.searches.Save(c.Context(), l.AccountID, sr)
 	if msg, ok := invalid[*searches.InvalidError](err); ok {
 		return s.renderSearchForm(c, fiber.StatusUnprocessableEntity, sr, msg)
 	}
@@ -93,7 +93,6 @@ func (s *Server) saveSearch(c fiber.Ctx) error {
 	if sr.GroupID != nil {
 		to = groupPath(*sr.GroupID)
 	}
-	_ = id
 	return saved(c, to, "Saved search \""+sr.Name+"\" saved.")
 }
 

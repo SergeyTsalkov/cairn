@@ -1,0 +1,93 @@
+{{define "content"}}
+<main class="stream" id="stream" data-watch="1"{{if .Login.Prefs.WatchAutoSeen}} data-autoseen="1"{{end}} data-bs-theme="dark"{{with .LiveURL}} data-live="{{.}}"{{end}}>
+  {{if not .Watched}}
+  <div class="stream-empty">
+    <p>Your Watch page shows new matches of the saved searches you pick, all in one place.
+       New ones are counted in this tab's title, and its icon turns red, until you mark them seen.
+       Keep it open in a tab, perhaps a pinned one.</p>
+    {{if .Picks}}
+    <p>Pick the searches to watch with the <i class="bi bi-binoculars"></i> button below.
+       Which searches you watch is up to you; other people in your account pick their own.</p>
+    {{else}}
+    <p>There are no saved searches yet: search on the <a href="/logs">Events</a> page, then use <em>Save Search</em>.</p>
+    {{end}}
+  </div>
+  {{else}}
+  {{template "wchunk" .}}
+  {{if not .Events}}
+  <div class="stream-empty">
+    Nothing {{if .Paged}}older{{else}}to show{{end}} from your watched searches in the last {{.Days}} day{{if ne .Days 1}}s{{end}}.
+  </div>
+  {{end}}
+  {{end}}
+</main>
+<form id="dismiss-form" method="post" action="/watch/dismiss"></form>
+
+<div class="bottombar watchbar">
+  <details class="pop bar-watched"{{if and .Picks (not .Watched)}} open{{end}}>
+    <summary class="bar-btn" title="Choose the saved searches you watch"><i class="bi bi-binoculars"></i> <span>{{len .Watched}} search{{if ne (len .Watched) 1}}es{{end}}</span></summary>
+    <div class="pop-panel">
+      {{if .Picks}}
+      <form method="post" action="/watch/searches" class="watch-picker">
+        {{range .Picks}}
+        <div class="pop-head">{{if .Name}}<i class="bi bi-collection"></i> {{.Name}}{{else}}<i class="bi bi-grid-fill"></i> All Systems{{end}}</div>
+        {{range .Searches}}
+        <label class="watch-pick" title="{{.Query}}">
+          <input class="form-check-input" type="checkbox" name="search" value="{{.ID}}"{{if .Watched}} checked{{end}}>
+          {{if .Watched}}<span class="wl wl-{{.Color}}">{{.Name}}</span>{{else}}<span class="watch-pick-name">{{.Name}}</span>{{end}}
+          <a href="/searches/{{.ID}}/edit" title="Edit this saved search" aria-label="Edit {{.Name}}"><i class="bi bi-pencil"></i></a>
+        </label>
+        {{end}}
+        {{end}}
+        <div class="watch-picker-foot">
+          <button type="submit" class="btn btn-sm btn-primary">Save</button>
+          <span>Just for you. Matches from before you tick a search count as seen.</span>
+        </div>
+      </form>
+      {{else}}
+      <div class="pop-note">No saved searches yet: search on the <a href="/logs">Events</a> page, then use <em>Save Search</em>.</div>
+      {{end}}
+    </div>
+  </details>
+
+  <a class="bar-btn bar-settings" href="/settings/watch" title="Watch settings: how far back to look ({{.Days}} day{{if ne .Days 1}}s{{end}}), and marking lines seen"><i class="bi bi-gear"></i> <span>Settings</span></a>
+
+  <span class="bar-spacer"></span>
+
+  {{with .Upto}}
+  <form method="post" action="/watch/seen" id="seen-form">
+    <input type="hidden" name="upto" value="{{.}}">
+    <button type="submit" class="bar-btn" title="Mark everything on the page as seen"><i class="bi bi-check2-all"></i> <span>Mark all seen</span></button>
+  </form>
+  <form method="post" action="/watch/dismiss-all" id="dismiss-all-form"
+        data-confirm="Dismiss everything on your Watch page? Dismissed lines are hidden for good. Lines that arrive later still show.">
+    <input type="hidden" name="upto" value="{{.}}">
+    <button type="submit" class="bar-btn" title="Hide everything on the page"><i class="bi bi-x-circle"></i> <span>Dismiss all</span></button>
+  </form>
+  {{end}}
+
+  {{if .Watched}}
+  <div class="bar-blue">
+    <a class="bar-live" id="live-toggle" data-pager="latest" href="/watch" title="Jump to the latest"><i class="bi bi-arrow-down-circle"></i><span>Latest</span></a>
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+{{/* wchunk is one batch of the Watch page's events with the link to older
+     ones; served alone (frag=1) to the viewer script as you scroll. */}}
+{{define "wchunk"}}
+  {{if .OlderURL}}
+  <a class="stream-more" data-pager="older" href="{{.OlderURL}}"><i class="bi bi-chevron-up"></i> Older events</a>
+  {{else if .Events}}
+  <div class="stream-edge">Nothing older in the last {{.Days}} day{{if ne .Days 1}}s{{end}}.</div>
+  {{end}}
+  {{template "evs" .Events}}
+{{end}}
+
+{{/* wlive is one live update of the Watch page: the new events, and the
+     count of new ones and the newest event, which the page's script reads. */}}
+{{define "wlive"}}
+{{template "live" .}}
+<div class="watch-sync" hidden data-count="{{.Count}}" data-upto="{{.Upto}}"></div>
+{{end}}

@@ -438,3 +438,77 @@ pre.code { background: #f4f4f4; border: 1px solid #e6e6e6; border-radius: 3px; p
 .backup-days td:first-child { white-space: nowrap; }
 .backup-days td code { word-break: break-all; }
 
+
+/* ---- Watch page ---- */
+/* The count of new lines, next to Watch in the top bar. */
+.watch-count {
+  margin-left: .45rem; padding: .05rem .45rem; border-radius: 999px;
+  background: #d42a2a; color: #fff; font-size: .78rem; font-weight: 700; line-height: 1.35;
+}
+/* New lines: a bar in the gutter and a lighter background, until seen. */
+.ev.new > summary { background: #2b2410; box-shadow: inset 3px 0 0 #f0a020; }
+.ev.new > summary:hover, .ev.new[open] > summary { background: #3a3116; }
+/* The dismiss button sits in the gutter, where the expand box is. */
+.ev-dismiss {
+  position: absolute; right: .4rem; top: 0; text-indent: 0;
+  padding: 0 .3rem; border: 0; border-radius: 2px; background: none;
+  color: #8c8c8c; font-size: .85rem; line-height: 1.5; visibility: hidden;
+}
+.ev > summary:hover .ev-dismiss, .ev[open] .ev-dismiss, .ev-dismiss:focus-visible { visibility: visible; }
+.ev-dismiss:hover { background: #555; color: #fff; }
+@media (hover: none) { .ev-dismiss { visibility: visible; } }
+.ev:has(.ev-dismiss) > summary { padding-right: 2.2rem; }
+/* Labels naming the saved searches a line matched. */
+.wl {
+  display: inline-block; padding: 0 .35rem; border-radius: 3px; text-indent: 0;
+  font-family: var(--bs-body-font-family); font-size: .78rem; font-weight: 600; line-height: 1.45;
+  text-decoration: none; white-space: nowrap; vertical-align: 1px;
+}
+a.wl:hover { filter: brightness(1.15); }
+.wl-0 { background: #1f4f8a; color: #dbe9fb; }
+.wl-1 { background: #6b2a6e; color: #f6dcf7; }
+.wl-2 { background: #1f6448; color: #d6f5e7; }
+.wl-3 { background: #7a3c12; color: #fde3cf; }
+.wl-4 { background: #3d4a9e; color: #e0e4fb; }
+.wl-5 { background: #6e6417; color: #f7f1c8; }
+.pop-panel > a .wl { font-size: .85rem; padding: .1rem .5rem; }
+.stream-empty p { max-width: 38rem; margin: 0 auto .75rem; }
+.stream-empty a { color: #9cc8f5; }
+.watchbar { padding-left: .6rem; }
+.watchbar > form { display: flex; margin: .55rem 0; }
+.watchbar > form > .bar-btn { border: 0; }
+.bar-spacer { flex: 1; }
+.watchbar > .bar-settings { margin: .55rem 0; height: auto; text-decoration: none; }
+.bar-watched .pop-panel { right: auto; left: 0; }
+@media (max-width: 768px) {
+  .watchbar > form { margin: 0 0 .5rem; }
+  .watchbar .bar-btn { font-size: .95rem; padding: .4rem .7rem; }
+  .watchbar > .bar-settings { margin: 0 0 .5rem; }
+  .watchbar .bar-settings span, .watchbar > form .bar-btn span { display: none; }
+  .bar-spacer { display: none; }
+  .watch-count { margin-left: .3rem; }
+}
+/* The top bar's items have icons for phones, hidden until there. */
+.topnav a > .bi { display: none; }
+@media (max-width: 520px) {
+  .topnav a > .bi { display: inline; font-size: 1.2rem; }
+  .topnav a > .lbl { display: none; }
+  .topnav a, .topnav button { padding: 0 .65rem; }
+  .topnav .watch-count { margin-left: .25rem; font-size: .7rem; }
+}
+/* The Watch page's chooser: saved searches by group, with checkboxes. */
+.bar-watched .pop-panel { min-width: 19rem; max-width: min(26rem, calc(100vw - 1.2rem)); }
+.bar-watched .pop-note { margin: .4rem 0 .2rem; padding: 0 1rem; }
+.watch-picker .pop-head i { margin-right: .2rem; }
+.watch-pick { display: flex; align-items: center; gap: .55rem; padding: .25rem 1rem; margin: 0; cursor: pointer; }
+.watch-pick:hover { background: #eef4fb; }
+.watch-pick .form-check-input { flex: none; margin: 0; }
+.watch-pick .wl { font-size: .85rem; padding: .05rem .45rem; }
+.watch-pick-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-pick > a { margin-left: auto; padding: 0 .2rem; color: #999; }
+.watch-pick > a:hover { color: var(--lg-blue); }
+.watch-picker-foot {
+  position: sticky; bottom: -.35rem; display: flex; align-items: center; gap: .75rem;
+  margin-top: .4rem; padding: .55rem 1rem .6rem; background: #fff; border-top: 1px solid #eee;
+}
+.watch-picker-foot span { font-size: .78rem; color: #888; line-height: 1.3; }

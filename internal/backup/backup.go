@@ -24,12 +24,13 @@ const Format = "cairn-settings-1"
 
 // Tables are the settings tables, parents before children (the order
 // they're restored in). Logs, usage counts, intake status and deletions in
-// progress aren't settings and aren't backed up. log_backup_days records
-// which days' logs were uploaded, so a restored server doesn't upload them
-// again.
+// progress aren't settings and aren't backed up, nor are events dismissed
+// one by one from Watch pages, which matter for days at most.
+// log_backup_days records which days' logs were uploaded, so a restored
+// server doesn't upload them again.
 var Tables = []string{
 	"accounts", "log_backup_configs", "log_backup_days", "logins", "groups", "systems", "system_ip", "group_system",
-	"intakes", "intake_filters", "saved_searches", "alerts",
+	"intakes", "intake_filters", "saved_searches", "alerts", "watched_searches",
 }
 
 // File is a backup: the settings tables as JSON rows.

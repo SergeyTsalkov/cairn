@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // timezone names work even on hosts without tzdata installed
@@ -24,6 +25,7 @@ import (
 	"cairn/internal/intakes"
 	"cairn/internal/searches"
 	"cairn/internal/session"
+	"cairn/internal/watch"
 )
 
 //go:embed templates/*.html
@@ -69,6 +71,7 @@ type Server struct {
 	pages     map[string]*template.Template
 	ctx       context.Context // the server's lifetime
 	hub       *hub
+	watch     *watch.Store
 }
 
 func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
@@ -101,6 +104,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 		pages:     pages,
 		ctx:       ctx,
 		hub:       newHub(db),
+		watch:     watch.NewStore(db),
 	}
 	if s.runner == nil {
 		s.runner = alerts.NewRunner(db)
@@ -140,6 +144,12 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Get("/", in, s.dashboard)
 	app.Get("/logs", in, s.logs)
 	app.Get("/logs/live", in, s.live)
+	app.Get("/watch", in, s.watchPage)
+	app.Get("/watch/live", in, s.watchLive)
+	app.Post("/watch/seen", in, s.watchSeen)
+	app.Post("/watch/dismiss", in, s.watchDismiss)
+	app.Post("/watch/dismiss-all", in, s.watchDismissAll)
+	app.Post("/watch/searches", in, s.watchSearches)
 	app.Post("/session/tz", in, s.setTimezone)
 	app.Get("/setup", in, s.setup)
 
@@ -176,6 +186,8 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/settings/profile", in, s.saveProfile)
 	app.Get("/settings/viewer", in, s.viewerSettings)
 	app.Post("/settings/viewer", in, s.saveViewerSettings)
+	app.Get("/settings/watch", in, s.watchSettings)
+	app.Post("/settings/watch", in, s.saveWatchSettings)
 	app.Get("/settings/members", in, s.members)
 	app.Get("/settings/usage", in, s.usagePage)
 	app.Get("/settings/backups", in, s.logBackups)
@@ -207,6 +219,12 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"commas": commas,
 		"bytes":  humanBytes,
 		"asset":  assetURL,
+		"watchcount": func(n int) string {
+			if n >= watchCountLimit {
+				return strconv.Itoa(watchCountLimit-1) + "+"
+			}
+			return strconv.Itoa(n)
+		},
 	}).ParseFS(templateFS, "templates/layout.html")
 	if err != nil {
 		return nil, err

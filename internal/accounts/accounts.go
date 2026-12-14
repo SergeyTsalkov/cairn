@@ -65,10 +65,14 @@ type Prefs struct {
 	LinkURLs   bool `json:"link_urls"`
 	// Favicon marks the tab when live events arrive while it's in the background.
 	Favicon bool `json:"favicon"`
+	// WatchDays is how far back the Watch page looks, in days.
+	WatchDays int `json:"watch_days"`
+	// WatchAutoSeen marks new lines seen while the Watch page is in view.
+	WatchAutoSeen bool `json:"watch_auto_seen"`
 }
 
 // DefaultPrefs apply to settings a login hasn't changed.
-func DefaultPrefs() Prefs { return Prefs{LinkIPs: true, Favicon: true} }
+func DefaultPrefs() Prefs { return Prefs{LinkIPs: true, Favicon: true, WatchDays: 7} }
 
 // Display is the name to show for a login: its name, or else its email.
 func (l *Login) Display() string {

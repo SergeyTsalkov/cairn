@@ -38,6 +38,8 @@ func seed(t *testing.T, pool *pgxpool.Pool) {
 		  SELECT id, 'https://x.r2.cloudflarestorage.com', 'logs', 'k', 's', '2026-12-01' FROM accounts WHERE name = 'Acme';
 		INSERT INTO log_backup_days (account_id, day, object, events, bytes, uploaded_at)
 		  SELECT account_id, '2026-12-01', 'cairn/logs/2026/12/2026-12-01.log.gz', 10, 100, now() FROM log_backup_configs;
+		INSERT INTO watched_searches (login_id, account_id, search_id, seen_upto, dismissed_upto)
+		  SELECT l.id, s.account_id, s.id, 450, 400 FROM logins l JOIN saved_searches s ON s.account_id = l.account_id;
 		SELECT setval('syslog_events_id_seq', 500);`)
 	if err != nil {
 		t.Fatal(err)
