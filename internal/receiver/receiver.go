@@ -38,7 +38,8 @@ type Options struct {
 	// buffered before an insert. Defaults: 500ms, 1000.
 	FlushInterval time.Duration
 	BatchSize     int
-	// StatsInterval is how often per-intake counters are logged. Default 1m.
+	// StatsInterval is how often per-intake counters are logged. Default
+	// 24h: problems are logged as they happen, so these are only totals.
 	StatsInterval time.Duration
 	// MaintainInterval is how often partitions are created/dropped. Default 1h.
 	MaintainInterval time.Duration
@@ -60,7 +61,7 @@ func (o *Options) defaults() {
 		o.BatchSize = 1000
 	}
 	if o.StatsInterval == 0 {
-		o.StatsInterval = time.Minute
+		o.StatsInterval = 24 * time.Hour
 	}
 	if o.MaintainInterval == 0 {
 		o.MaintainInterval = time.Hour
@@ -82,7 +83,7 @@ type intake struct {
 	// received counts every message that arrived; the others are parts of
 	// it. stored can lag received a moment, since events are stored in
 	// batches: one arriving just before the stats are logged is counted as
-	// stored in the next minute's line.
+	// stored in the next stats line.
 	received atomic.Int64
 	junk     atomic.Int64 // didn't parse as syslog
 	filtered atomic.Int64 // matched one of the intake's log filters: discarded, as intended
@@ -376,7 +377,7 @@ func (r *Receiver) logStats() {
 	}
 }
 
-// statsLine describes a minute of an intake's traffic, e.g. "udp/15514
+// statsLine describes an intake's traffic since the last one, e.g. "udp/15514
 // (nodes): 194 received, 146 filtered out, 47 stored".
 func statsLine(listen, name string, received, filtered, junk, unknown, failed, stored int64) string {
 	line := fmt.Sprintf("%s (%s): %d received", listen, name, received)
