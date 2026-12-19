@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"cairn/internal/db"
+	"cairn/internal/migrations"
 	"cairn/internal/testdb"
 )
 
@@ -29,7 +32,8 @@ func seed(t *testing.T, pool *pgxpool.Pool) {
 		INSERT INTO group_system (account_id, group_id, system_id) SELECT g.account_id, g.id, s.id FROM groups g, systems s WHERE s.name = 'web-01';
 		INSERT INTO intakes (account_id, group_id, name, protocol, port, keep_months)
 		  SELECT a.id, g.id, 'Main', 'udp', 15514, 3 FROM accounts a JOIN groups g ON g.account_id = a.id;
-		INSERT INTO intake_filters (account_id, intake_id, position, pattern, is_regex) SELECT account_id, id, 1, 'CRON[', false FROM intakes;
+		INSERT INTO log_filters (account_id, position, pattern, all_intakes) SELECT account_id, 1, 'CRON[', false FROM intakes;
+		INSERT INTO log_filter_intakes (account_id, filter_id, intake_id) SELECT i.account_id, f.id, i.id FROM intakes i, log_filters f;
 		INSERT INTO saved_searches (account_id, name, query, group_id)
 		  SELECT a.id, 'SSH', 'sshd "Accepted"', g.id FROM accounts a JOIN groups g ON g.account_id = a.id;
 		INSERT INTO alerts (account_id, search_id, url, every_minutes, trigger, threshold, headers, last_event_id)
@@ -105,8 +109,14 @@ func TestRoundTrip(t *testing.T) {
 	if err := Restore(ctx, pool, g); !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "accounts") {
 		t.Errorf("restore over settings: %v", err)
 	}
-	// Not across schema versions.
+	// Not with tables it would have to leave out.
 	pool = testdb.New(t)
+	g.Tables["mystery"] = json.RawMessage(`[]`)
+	if err := Restore(ctx, pool, g); err == nil || !strings.Contains(err.Error(), "(mystery)") {
+		t.Errorf("restore with an unknown table: %v", err)
+	}
+	delete(g.Tables, "mystery")
+	// Not across schema versions.
 	g.Schema--
 	if err := Restore(ctx, pool, g); err == nil || !strings.Contains(err.Error(), "migrate up-to") {
 		t.Errorf("restore at another version: %v", err)
@@ -115,6 +125,72 @@ func TestRoundTrip(t *testing.T) {
 	pool.QueryRow(ctx, `SELECT count(*) FROM accounts`).Scan(&n)
 	if n != 0 {
 		t.Errorf("failed restore left %d accounts", n)
+	}
+}
+
+// A backup from before log filters moved to the account (schema 2) restores
+// into that schema, and migrating up converts its filters.
+func TestRestoreOldFilters(t *testing.T) {
+	ctx := context.Background()
+	atVersion2 := func() *pgxpool.Pool {
+		pool := testdb.New(t)
+		sqlDB := db.SQL(pool)
+		defer sqlDB.Close()
+		for {
+			v, err := SchemaVersion(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v == 2 {
+				return pool
+			}
+			if err := migrations.Down(ctx, sqlDB); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pool := atVersion2()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO accounts (name) VALUES ('Acme'), ('Globex');
+		INSERT INTO intakes (account_id, name, protocol, port, keep_months)
+		  SELECT a.id, v.name, 'udp', v.port, 3 FROM accounts a
+		  JOIN (VALUES ('Acme', 'one', 15514), ('Acme', 'two', 15515), ('Globex', 'gx', 15516)) v(account, name, port) ON v.account = a.name;
+		INSERT INTO intake_filters (account_id, intake_id, position, pattern, is_regex, description, active)
+		  SELECT i.account_id, i.id, v.position, v.pattern, v.is_regex, v.description, v.active FROM intakes i
+		  JOIN (VALUES ('one', 0, 'noise', false, '', true), ('two', 0, 'noise', false, 'chatter', true), ('gx', 0, 'noise', false, '', true),
+		               ('one', 1, 'a*b? c:\d', false, '', true), ('one', 2, '^\S+ CRON.*?', true, '', true), ('two', 1, 'off', false, '', false))
+		       v(intake, position, pattern, is_regex, description, active) ON v.intake = i.name`); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Export(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool = atVersion2()
+	if err := Restore(ctx, pool, f); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB := db.SQL(pool)
+	defer sqlDB.Close()
+	if err := migrations.Up(ctx, sqlDB, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(l, E'\n' ORDER BY l) FROM (
+		SELECT concat_ws('|', a.name, f.pattern, f.is_regex, f.description, f.active, f.all_intakes,
+		       (SELECT string_agg(i.name, ',' ORDER BY i.name) FROM log_filter_intakes x JOIN intakes i ON i.id = x.intake_id WHERE x.filter_id = f.id)) COLLATE "C" AS l
+		  FROM log_filters f JOIN accounts a ON a.id = f.account_id) s`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		`Acme|^\S+ CRON.*?|t||t|f|one`,
+		`Acme|a\*b\? c:\\d|f||t|f|one`,
+		`Acme|noise|f|chatter|t|f|one,two`,
+		`Acme|off|f||f|f|two`,
+		`Globex|noise|f||t|f|gx`,
+	}, "\n")
+	if got != want {
+		t.Errorf("converted filters:\n%s\nwant:\n%s", got, want)
 	}
 }
 

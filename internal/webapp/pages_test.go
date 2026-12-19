@@ -63,13 +63,13 @@ func TestNewPagesRequireLogin(t *testing.T) {
 	h := setup(t)
 	for _, p := range []string{"/", "/setup", "/groups/new", "/groups/all", "/groups/1", "/groups/1/edit", "/systems/1",
 		"/searches/new", "/searches/1/edit", "/settings/profile", "/settings/viewer", "/settings/watch", "/settings/members",
-		"/settings/intakes", "/settings/intakes/1", "/settings/intakes/1/filters"} {
+		"/settings/intakes", "/settings/intakes/1", "/settings/filters"} {
 		if resp, _ := h.get(p, ""); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
 			t.Errorf("GET %s logged out: %d %s", p, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 	for _, p := range []string{"/groups", "/groups/1", "/groups/1/delete", "/systems/1", "/searches", "/searches/1",
-		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/watch", "/watch/searches", "/watch/seen", "/watch/dismiss", "/watch/dismiss-all", "/settings/intakes/1", "/settings/intakes/1/filters"} {
+		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/watch", "/watch/searches", "/watch/seen", "/watch/dismiss", "/watch/dismiss-all", "/settings/intakes/1", "/settings/filters"} {
 		// Not a redirect for a POST: the form's data would be lost anyway.
 		if resp, _ := h.postForm(p, url.Values{"name": {"x"}}, ""); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("POST %s logged out: %d", p, resp.StatusCode)
@@ -374,38 +374,12 @@ func TestIntakeSettings(t *testing.T) {
 		}
 	}
 
-	// Filters: a bad regex is pointed out by row; blanks are dropped.
-	filters := page + "/filters"
-	resp, body = h.postForm(filters, url.Values{"rows": {"3"},
-		"pattern0": {"noise"}, "kind0": {"string"}, "active0": {"1"},
-		"pattern1": {"(unclosed"}, "kind1": {"regex"}, "active1": {"1"}}, acme)
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Filter 2: not a valid regular expression") ||
-		!strings.Contains(body, `value="(unclosed"`) {
-		t.Errorf("bad regex: %d", resp.StatusCode)
-	}
-	resp, body = h.postForm(filters, url.Values{"rows": {"4"},
-		"pattern0": {"noise"}, "kind0": {"string"}, "active0": {"1"}, "description0": {"chatter"},
-		"pattern1": {`^\S+ CRON`}, "kind1": {"regex"},
-		"pattern2": {""}, "kind2": {"string"}, "active2": {"1"}}, acme)
-	wantRedirect(t, resp, body, filters)
-	if q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1`, in) != 2 ||
-		q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1 AND pattern = '^\S+ CRON' AND is_regex AND NOT active`, in) != 1 {
-		t.Error("filters not saved as entered")
-	}
-	if !notified() {
-		t.Error("no notification after saving filters")
-	}
-	_, body = h.get(filters, acme)
-	if !strings.Contains(body, `value="chatter"`) {
-		t.Error("filters page doesn't show saved filters")
-	}
-
 	// Another account can't see or change any of it.
-	for _, p := range []string{page, filters} {
+	for _, p := range []string{page} {
 		if resp, _ := h.get(p, globex); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("Globex GET %s: %d", p, resp.StatusCode)
 		}
-		if resp, _ := h.postForm(p, url.Values{"name": {"x"}, "keep_months": {"3"}, "rows": {"0"}}, globex); resp.StatusCode != http.StatusNotFound {
+		if resp, _ := h.postForm(p, url.Values{"name": {"x"}, "keep_months": {"3"}}, globex); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("Globex POST %s: %d", p, resp.StatusCode)
 		}
 	}
@@ -484,9 +458,11 @@ func TestAddAndRemoveIntakes(t *testing.T) {
 		t.Errorf("full range: %d", resp.StatusCode)
 	}
 
-	// Delete: another account can't; the owner can, and filters go with it.
+	// Delete: another account can't; the owner can. A filter only for this
+	// intake stays, applying to nothing.
 	page := "/settings/intakes/" + id(routers)
-	q(`INSERT INTO intake_filters (account_id, intake_id, position, pattern) SELECT account_id, id, 0, 'x' FROM intakes WHERE id = $1`, routers)
+	resp, body = h.postForm("/settings/filters", url.Values{"rows": {"1"}, "pattern0": {"xyz"}, "active0": {"1"}, "intake0": {id(routers)}}, acme)
+	wantRedirect(t, resp, body, "/settings/filters")
 	if resp, _ := h.postForm(page+"/delete", nil, globex); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("Globex delete: %d", resp.StatusCode)
 	}
@@ -496,8 +472,14 @@ func TestAddAndRemoveIntakes(t *testing.T) {
 	}
 	resp, body = h.postForm(page+"/delete", nil, acme)
 	wantRedirect(t, resp, body, "/settings/intakes?note=")
-	if q(`SELECT count(*) FROM intakes WHERE id = $1`, routers) != 0 || q(`SELECT count(*) FROM intake_filters WHERE intake_id = $1`, routers) != 0 {
-		t.Error("intake or its filters not deleted")
+	if q(`SELECT count(*) FROM intakes WHERE id = $1`, routers) != 0 || q(`SELECT count(*) FROM log_filter_intakes`) != 0 {
+		t.Error("intake not deleted, or still named by a filter")
+	}
+	if q(`SELECT count(*) FROM log_filters WHERE NOT all_intakes`) != 1 {
+		t.Error("deleting an intake removed its filter or made it apply to all")
+	}
+	if _, body = h.get("/settings/filters", acme); !strings.Contains(body, ">No intakes</summary>") {
+		t.Error("filter for a deleted intake doesn't say it applies to none")
 	}
 	if !notified() {
 		t.Error("receiver not told about the deletion")

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +31,16 @@ const Format = "cairn-settings-1"
 // server doesn't upload them again.
 var Tables = []string{
 	"accounts", "log_backup_configs", "log_backup_days", "logins", "groups", "systems", "system_ip", "group_system",
-	"intakes", "intake_filters", "saved_searches", "alerts", "watched_searches",
+	"intakes", "log_filters", "log_filter_intakes", "saved_searches", "alerts", "watched_searches",
 }
+
+// oldTables are settings tables that later migrations replaced. Backups from
+// before then have them, and restore into the schema of their time. A
+// migration that drops a settings table must add it here, or Restore will
+// refuse those backups.
+var oldTables = []string{"intake_filters"}
+
+func allTables() []string { return append(slices.Clone(Tables), oldTables...) }
 
 // File is a backup: the settings tables as JSON rows.
 type File struct {
@@ -87,13 +96,13 @@ func Export(ctx context.Context, db *pgxpool.Pool) (*File, error) {
 	if err := tx.QueryRow(ctx, `SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM syslog_events_id_seq`).Scan(&f.LastEventID); err != nil {
 		return nil, err
 	}
-	for _, t := range Tables {
+	for _, t := range allTables() {
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, t).Scan(&exists); err != nil || !exists {
 			if err != nil {
 				return nil, err
 			}
-			continue // an older schema
+			continue // an older schema, or a newer one for an old table
 		}
 		var rows []byte
 		// Sorted by every column, so identical settings give identical files.
@@ -152,6 +161,10 @@ var ErrNotEmpty = errors.New("database already has settings")
 // Restore loads f into an empty database at the same migration version,
 // all or nothing.
 func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
+	if unknown := f.unknownTables(); len(unknown) > 0 {
+		return fmt.Errorf("the backup has tables this version of Cairn doesn't know (%s), so restoring it would lose them: "+
+			"is it from a newer version?", strings.Join(unknown, ", "))
+	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var migrated bool
 		if err := tx.QueryRow(ctx, `SELECT to_regclass('goose_db_version') IS NOT NULL`).Scan(&migrated); err != nil {
@@ -215,10 +228,22 @@ func Restore(ctx context.Context, db *pgxpool.Pool, f *File) error {
 
 func newGzip(w io.Writer) *gzip.Writer { return gzip.NewWriter(w) }
 
+// unknownTables is the tables in f that Restore wouldn't know to load.
+func (f *File) unknownTables() []string {
+	var out []string
+	for t := range f.Tables {
+		if !slices.Contains(allTables(), t) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // tables is the settings tables in f, in restore order.
 func (f *File) tables() []string {
 	var out []string
-	for _, t := range Tables {
+	for _, t := range allTables() {
 		if _, ok := f.Tables[t]; ok {
 			out = append(out, t)
 		}

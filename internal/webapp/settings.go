@@ -101,21 +101,36 @@ func (s *Server) intakeViews(c fiber.Ctx) ([]intakeView, error) {
 	if err != nil {
 		return nil, err
 	}
+	filters, err := s.intakes.Filters(c.Context(), l.AccountID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]intakeView, 0, len(list))
 	for _, in := range list {
 		v := intakeView{Intake: in, URL: "/settings/intakes/" + strconv.FormatInt(in.ID, 10),
 			Unlisted: !s.retentionOffered(in.KeepMonths)}
 		v.Status, v.Problem = statuses[in.ID].State(time.Now())
 		if err := s.db.QueryRow(c.Context(), `
-			SELECT (SELECT count(DISTINCT system_id) FROM syslog_events
-			         WHERE intake_id = $1 AND received_at > now() - interval '7 days'),
-			       (SELECT count(*) FROM intake_filters WHERE intake_id = $1 AND active)`,
-			in.ID).Scan(&v.Systems, &v.Filters); err != nil {
+			SELECT count(DISTINCT system_id) FROM syslog_events
+			 WHERE intake_id = $1 AND received_at > now() - interval '7 days'`,
+			in.ID).Scan(&v.Systems); err != nil {
 			return nil, err
 		}
+		v.Filters = len(filtersFor(filters, in.ID))
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// filtersFor returns the active filters that apply to an intake.
+func filtersFor(filters []intakes.Filter, intakeID int64) []intakes.Filter {
+	var out []intakes.Filter
+	for _, f := range filters {
+		if f.Active && f.AppliesTo(intakeID) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func (s *Server) intakeList(c fiber.Ctx) error {
@@ -150,16 +165,6 @@ func (s *Server) renderIntakeForm(c fiber.Ctx, status int, in *intakes.Intake, p
 	if err != nil {
 		return err
 	}
-	filters, err := s.intakes.Filters(c.Context(), in.AccountID, in.ID)
-	if err != nil {
-		return err
-	}
-	active := 0
-	for _, f := range filters {
-		if f.Active {
-			active++
-		}
-	}
 	var gid int64
 	if in.GroupID != nil {
 		gid = *in.GroupID
@@ -172,7 +177,6 @@ func (s *Server) renderIntakeForm(c fiber.Ctx, status int, in *intakes.Intake, p
 	d["Intake"] = in
 	d["GroupID"] = gid
 	d["Groups"] = names
-	d["ActiveFilters"] = active
 	d["Problem"] = problem
 	d["Host"] = s.receiverHost(c)
 	d["URL"] = "/settings/intakes/" + strconv.FormatInt(in.ID, 10)
@@ -267,67 +271,6 @@ func (s *Server) saveIntake(c fiber.Ctx) error {
 		return err
 	}
 	return saved(c, "/settings/intakes", "Intake saved. The receiver applies changes within seconds.")
-}
-
-// filterRows is how many blank rows the filter form offers for new filters.
-const filterRows = 3
-
-func (s *Server) filtersForm(c fiber.Ctx) error {
-	in, err := s.intake(c)
-	if in == nil {
-		return err
-	}
-	filters, err := s.intakes.Filters(c.Context(), in.AccountID, in.ID)
-	if err != nil {
-		return err
-	}
-	return s.renderFilters(c, fiber.StatusOK, in, filters, nil)
-}
-
-func (s *Server) renderFilters(c fiber.Ctx, status int, in *intakes.Intake, filters []intakes.Filter, problem *intakes.FilterError) error {
-	rows := append([]intakes.Filter(nil), filters...)
-	for i := 0; i < filterRows; i++ {
-		rows = append(rows, intakes.Filter{Active: true})
-	}
-	d := settingsData(c, "intakes", "Log filters")
-	d["Intake"] = in
-	d["Rows"] = rows
-	d["URL"] = "/settings/intakes/" + strconv.FormatInt(in.ID, 10)
-	if problem != nil {
-		d["Problem"] = problem.Msg
-		d["ProblemRow"] = problem.Index
-	} else {
-		d["ProblemRow"] = -1
-	}
-	return s.render(c, status, "settings_filters", d)
-}
-
-func (s *Server) saveFilters(c fiber.Ctx) error {
-	in, err := s.intake(c)
-	if in == nil {
-		return err
-	}
-	// Rows are numbered so checkboxes (sent only when ticked) line up.
-	n, _ := strconv.Atoi(c.FormValue("rows"))
-	var filters []intakes.Filter
-	for i := 0; i < n && i < 500; i++ {
-		k := strconv.Itoa(i)
-		filters = append(filters, intakes.Filter{
-			Pattern:     c.FormValue("pattern" + k),
-			Regex:       c.FormValue("kind"+k) == "regex",
-			Description: c.FormValue("description" + k),
-			Active:      c.FormValue("active"+k) != "",
-		})
-	}
-	err = s.intakes.SetFilters(c.Context(), in.AccountID, in.ID, filters)
-	var fe *intakes.FilterError
-	if errors.As(err, &fe) {
-		return s.renderFilters(c, fiber.StatusUnprocessableEntity, in, filters, fe)
-	}
-	if err != nil {
-		return err
-	}
-	return saved(c, "/settings/intakes/"+strconv.FormatInt(in.ID, 10)+"/filters", "Log filters saved. They apply to messages arriving from now on.")
 }
 
 // ---- add systems ----

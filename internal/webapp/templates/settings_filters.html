@@ -1,38 +1,52 @@
-{{define "actions"}}<a class="btn btn-outline-secondary" href="{{.URL}}"><i class="bi bi-arrow-left-circle"></i> Back to Intake</a>{{end}}
-
 {{define "content"}}
 <div class="settings">
   {{template "settingsmenu" .}}
   <div class="settings-body">
-    <h2 class="bar-heading">{{.Intake.Name}} <span class="fw-normal">· {{.Intake.Protocol}}/{{.Intake.Port}}</span></h2>
-    <p><b>What's this for?</b> Logs you never want. Matching messages are dropped as they arrive, before they're stored, and only messages arriving after you save are affected.
-      Filters are case-sensitive and match the line as the viewer shows it, without the time: <code>host program: message</code>.
-      So <code>^\S+ CRON</code> (a regular expression) drops everything from programs named CRON.</p>
-    {{with .Problem}}<div class="alert alert-danger">Filter {{add $.ProblemRow 1}}: {{.}}</div>{{end}}
-    <form method="post">
+    <p><b>What's this for?</b> Logs you never want. Matching messages are dropped as they arrive, before they're stored. Logs already stored aren't affected.</p>
+    <ul class="filter-help">
+      <li>Filters match anywhere in the line as the viewer shows it, without the time: <code>host program: message</code>. Case doesn't matter.</li>
+      <li>In a <b>wildcard</b> filter, <code>*</code> is anything and <code>?</code> is any one character, so <code>sshd*disconnect</code> finds both words in that order. Write <code>\*</code> or <code>\?</code> for the characters themselves.</li>
+      <li>A <b>regex</b> filter is a regular expression: <code>^\S+ CRON</code> drops everything from programs named CRON.</li>
+    </ul>
+    {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
+    <form method="post" id="filters-form">
       <input type="hidden" name="rows" value="{{len .Rows}}">
-      <table class="table filter-table align-middle">
-        <thead><tr><th>Filter</th><th>Description</th><th class="text-center">Active?</th></tr></thead>
-        <tbody>
-        {{range $i, $f := .Rows}}<tr{{if eq $i $.ProblemRow}} class="table-danger"{{end}}>
-          <td>
-            <input class="form-control font-monospace" name="pattern{{$i}}" value="{{$f.Pattern}}" aria-label="Filter {{add $i 1}}">
-            <div class="mt-1">
-              <label class="me-3"><input type="radio" class="form-check-input" name="kind{{$i}}" value="string"{{if not $f.Regex}} checked{{end}}> String</label>
-              <label><input type="radio" class="form-check-input" name="kind{{$i}}" value="regex"{{if $f.Regex}} checked{{end}}> Regex</label>
-            </div>
-          </td>
-          <td><input class="form-control" name="description{{$i}}" value="{{$f.Description}}" placeholder="What's this for?" aria-label="Description {{add $i 1}}"></td>
-          <td class="text-center"><input type="checkbox" class="form-check-input" name="active{{$i}}" value="1"{{if $f.Active}} checked{{end}} aria-label="Active {{add $i 1}}"></td>
-        </tr>{{end}}
-        </tbody>
+      <table class="table filter-table">
+        <thead><tr><th>Filter</th><th>Applies to</th><th>Description</th><th class="text-center">Active?</th><th class="filter-x"></th></tr></thead>
+        <tbody>{{range .Rows}}{{template "filterrow" .}}{{end}}</tbody>
       </table>
-      <p class="form-text">To remove a filter, clear its pattern. To add more than these blank rows, save and more appear.</p>
+      <p class="form-text" data-noscript>To remove a filter, clear its pattern. To add more than these blank rows, save and more appear.</p>
+      <div class="text-end"><button type="button" class="btn btn-outline-secondary" id="add-filter" hidden><i class="bi bi-plus-circle-fill"></i> Add Log Filter</button></div>
       <div class="form-foot">
         <button class="btn btn-primary">Save Log Filters</button>
-        <a class="btn btn-outline-secondary" href="{{.URL}}">Cancel</a>
+        <a class="btn btn-outline-secondary" href="/settings/filters">Cancel</a>
       </div>
     </form>
+    <template id="new-filter">{{template "filterrow" .NewRow}}</template>
   </div>
 </div>
 {{end}}
+
+{{define "filterrow"}}<tr{{if .Problem}} class="table-danger"{{end}}{{if .Blank}} data-blank{{end}}>
+  <td>
+    <input class="form-control font-monospace" name="pattern{{.I}}" value="{{.Pattern}}" aria-label="Filter" autocomplete="off" spellcheck="false">
+    <div class="mt-1">
+      <label class="me-3"><input type="radio" class="form-check-input" name="kind{{.I}}" value="wildcard"{{if not .Regex}} checked{{end}}> Wildcard</label>
+      <label><input type="radio" class="form-check-input" name="kind{{.I}}" value="regex"{{if .Regex}} checked{{end}}> Regex</label>
+    </div>
+  </td>
+  <td>
+    <details class="pop filter-scope">
+      <summary class="form-select">{{.Scope}}</summary>
+      <div class="pop-panel">
+        <label><input type="checkbox" class="form-check-input" name="all{{.I}}" value="1" data-all{{if .AllIntakes}} checked{{end}}> <span>All intakes</span> <small>and any added later</small></label>
+        {{if .Choices}}<div class="pop-head">Or only these</div>{{end}}
+        {{range .Choices}}<label><input type="checkbox" class="form-check-input" name="intake{{$.I}}" value="{{.ID}}"{{if .On}} checked{{end}}> <span>{{.Name}}</span> <small>{{.Addr}}</small></label>
+        {{end}}
+      </div>
+    </details>
+  </td>
+  <td><input class="form-control" name="description{{.I}}" value="{{.Description}}" placeholder="What's this for?" aria-label="Description"></td>
+  <td class="text-center filter-active"><label><input type="checkbox" class="form-check-input" name="active{{.I}}" value="1"{{if .Active}} checked{{end}} aria-label="Active"> <span>Active</span></label></td>
+  <td class="filter-x"><button type="button" class="filter-remove" title="Remove this filter" aria-label="Remove this filter" hidden><i class="bi bi-x-circle-fill"></i></button></td>
+</tr>{{end}}

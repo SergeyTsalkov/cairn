@@ -14,8 +14,8 @@ searches and alerts.
 
 - **Receiving:** syslog over UDP and TCP, RFC 3164 and 5424, both TCP framings.
   Each *intake* is a port owned by one account. Systems appear automatically
-  as they send, or only known systems are accepted. Per-intake filters drop
-  noise before it's stored.
+  as they send, or only known systems are accepted. Log filters, for
+  all intakes or chosen ones, drop noise before it's stored.
 - **Viewing:** a live tail that also scrolls back through history, a
   dashboard of groups and saved searches, and a search language with fields,
   phrases, wildcards and `OR`.

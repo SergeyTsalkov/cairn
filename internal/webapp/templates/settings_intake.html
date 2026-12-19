@@ -75,15 +75,6 @@
         </div>
         <div class="col-md-5 why"><b>What's this for?</b> Logs are kept at least this long, and up to a month more, since whole months are removed at once. Changes apply to logs arriving from now on.</div>
       </div>
-      {{if .Intake.ID}}
-      <div class="row">
-        <div class="col-md-7">
-          <div class="form-label fw-semibold">Filter logs for this intake?</div>
-          {{if .ActiveFilters}}{{.ActiveFilters}} log filter{{if ne .ActiveFilters 1}}s{{end}} active.{{else}}No log filters.{{end}} <a href="{{.URL}}/filters">Edit log filters »</a>
-        </div>
-        <div class="col-md-5 why"><b>What's this for?</b> Logs you never want. They're dropped before they're stored.</div>
-      </div>
-      {{end}}
     </form>
     {{if .Intake.ID}}<form method="post" action="{{.URL}}/delete" id="delete-form" data-confirm="Delete the intake {{.Intake.Name}} on port {{.Intake.Port}}? Systems sending to it will be ignored from then on. Logs already stored stay until they expire."></form>{{end}}
     <div class="form-foot d-flex gap-2">

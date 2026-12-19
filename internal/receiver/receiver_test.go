@@ -271,11 +271,17 @@ func TestReload(t *testing.T) {
 	sendTCP(t, port, "<13>Dec  1 08:00:00 web-01 app: hello\n")
 	waitFor("the first event", func() bool { return count("hello") == 1 })
 
-	// Log filters: substring and regex, matched against "host program: message".
-	if err := st.SetFilters(ctx, in.AccountID, in.ID, []intakes.Filter{
-		{Pattern: "noise", Active: true},
-		{Pattern: `^\S+ CRON: `, Regex: true, Active: true},
-		{Pattern: "kept", Active: false}, // inactive: ignored
+	// Log filters: for all intakes or this one, matched against "host
+	// program: message". Another intake's filter doesn't apply.
+	other, err := st.Create(ctx, intakes.NewIntake{AccountName: "Acme", Name: "other", Listen: fmt.Sprintf("tcp/%d", freePort(t, "tcp")), AutoAdd: true, KeepMonths: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetFilters(ctx, in.AccountID, []intakes.Filter{
+		{Pattern: "SOME*noi?e", Active: true, AllIntakes: true},
+		{Pattern: `^\S+ CRON: `, Regex: true, Active: true, Intakes: []int64{in.ID}},
+		{Pattern: "kept", Active: false, AllIntakes: true}, // inactive: ignored
+		{Pattern: "kept", Active: true, Intakes: []int64{other.ID}},
 	}); err != nil {
 		t.Fatal(err)
 	}

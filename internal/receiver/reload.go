@@ -28,7 +28,7 @@ func (r *Receiver) reload(ctx context.Context) (reloadCounts, error) {
 	if err != nil {
 		return n, err
 	}
-	filters, err := st.AllFilters(ctx)
+	filters, err := st.ActiveFilters(ctx)
 	if err != nil {
 		return n, err
 	}
