@@ -12,7 +12,7 @@
     <form method="post" id="filters-form">
       <input type="hidden" name="rows" value="{{len .Rows}}">
       <table class="table filter-table">
-        <thead><tr><th>Filter</th><th>Applies to</th><th>Description</th><th class="text-center">Active?</th><th class="filter-x"></th></tr></thead>
+        <thead><tr><th>Filter</th><th>Applies to</th><th class="text-center">Active?</th><th class="filter-x"></th></tr></thead>
         <tbody>{{range .Rows}}{{template "filterrow" .}}{{end}}</tbody>
       </table>
       <p class="form-text" data-noscript>To remove a filter, clear its pattern. To add more than these blank rows, save and more appear.</p>
@@ -30,6 +30,8 @@
 {{define "filterrow"}}<tr{{if .Problem}} class="table-danger"{{end}}{{if .Blank}} data-blank{{end}}>
   <td>
     <input class="form-control font-monospace" name="pattern{{.I}}" value="{{.Pattern}}" aria-label="Filter" autocomplete="off" spellcheck="false">
+    {{/* Descriptions aren't shown, but saving keeps any there are. */}}
+    <input type="hidden" name="description{{.I}}" value="{{.Description}}">
     <div class="mt-1">
       <label class="me-3"><input type="radio" class="form-check-input" name="kind{{.I}}" value="wildcard"{{if not .Regex}} checked{{end}}> Wildcard</label>
       <label><input type="radio" class="form-check-input" name="kind{{.I}}" value="regex"{{if .Regex}} checked{{end}}> Regex</label>
@@ -46,7 +48,6 @@
       </div>
     </details>
   </td>
-  <td><input class="form-control" name="description{{.I}}" value="{{.Description}}" placeholder="What's this for?" aria-label="Description"></td>
   <td class="text-center filter-active"><label><input type="checkbox" class="form-check-input" name="active{{.I}}" value="1"{{if .Active}} checked{{end}} aria-label="Active"> <span>Active</span></label></td>
   <td class="filter-x"><button type="button" class="filter-remove" title="Remove this filter" aria-label="Remove this filter" hidden><i class="bi bi-x-circle-fill"></i></button></td>
 </tr>{{end}}

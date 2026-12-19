@@ -50,7 +50,7 @@ func TestLogFilters(t *testing.T) {
 		t.Error("wrong intakes saved")
 	}
 	_, body = h.get(page, acme)
-	for _, want := range []string{`value="chatter"`, ">All intakes</summary>", ">Nodes</summary>", ">Core, Nodes</summary>"} {
+	for _, want := range []string{`type="hidden" name="description0" value="chatter"`, ">All intakes</summary>", ">Nodes</summary>", ">Core, Nodes</summary>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
