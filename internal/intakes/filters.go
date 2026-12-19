@@ -79,8 +79,8 @@ func (e *FilterError) Error() string { return fmt.Sprintf("filter %d: %s", e.Ind
 // drop about everything.
 var sampleLines = []string{"x y", "8 9: 7", "host program: " + strings.Repeat("message ", 100)}
 
-// check returns what's wrong with a filter, or "".
-func (f Filter) check() string {
+// Check returns what's wrong with a filter, or "".
+func (f Filter) Check() string {
 	if f.Regex {
 		if _, err := regexp.Compile(f.Pattern); err != nil {
 			return "not a valid regular expression: " + strings.TrimPrefix(err.Error(), "error parsing regexp: ")
@@ -108,7 +108,7 @@ func (s *Store) SetFilters(ctx context.Context, accountID int64, filters []Filte
 		if strings.TrimSpace(f.Pattern) == "" {
 			continue
 		}
-		if msg := f.check(); msg != "" {
+		if msg := f.Check(); msg != "" {
 			return &FilterError{i, msg}
 		}
 		f.Description = strings.TrimSpace(f.Description)

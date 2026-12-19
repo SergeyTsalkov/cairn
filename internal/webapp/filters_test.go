@@ -82,3 +82,83 @@ func TestLogFilters(t *testing.T) {
 		t.Errorf("no row count: %d", resp.StatusCode)
 	}
 }
+
+func TestFilterTest(t *testing.T) {
+	h, acme, globex, q := pagesSetup(t)
+	const page = "/settings/filters/test"
+	core := q(`INSERT INTO intakes (account_id, name, protocol, port, keep_months)
+		SELECT id, 'Core', 'udp', 15514, 3 FROM accounts WHERE name = 'Acme' RETURNING id`)
+	gx := q(`INSERT INTO intakes (account_id, name, protocol, port, keep_months)
+		SELECT id, 'Feed', 'udp', 15515, 3 FROM accounts WHERE name = 'Globex' RETURNING id`)
+	q(`UPDATE syslog_events SET intake_id = $1 WHERE message IN ('message number 003', 'message number 004')`, core)
+	q(`UPDATE syslog_events SET intake_id = $1 WHERE message = 'GLOBEX SECRET'`, gx)
+	q(`UPDATE syslog_events SET received_at = now() - interval '25 hours' WHERE message = 'message number 149'`)
+
+	// Row 3 is tested; the others don't matter. Acme has 151 messages, one
+	// of them too old.
+	test := func(cookie, pattern, kind string, more url.Values) string {
+		t.Helper()
+		form := url.Values{"rows": {"5"}, "test": {"3"}, "part": {"1"}, "pattern0": {"(bad"}, "kind0": {"regex"},
+			"pattern3": {pattern}, "kind3": {kind}}
+		for k, v := range more {
+			form[k] = v
+		}
+		resp, body := h.postForm(page, form, cookie)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %s", pattern, resp.StatusCode, body)
+		}
+		return strings.Join(strings.Fields(body), " ")
+	}
+	all := url.Values{"all3": {"1"}}
+	for _, c := range []struct {
+		pattern, kind string
+		more          url.Values
+		want          string
+	}{
+		{"WEB-01*number 00?", "wildcard", all, "Would have dropped <b>5</b> of the 150 messages stored in the last 24 hours."},
+		{`^db-01 app: .* 00\d$`, "regex", all, "Would have dropped <b>5</b> of the 150 messages"},
+		{"number", "wildcard", all, "Would have dropped <b>149</b> of the 150"},
+		{"number", "wildcard", all, "The newest 20 are shown."},
+		{"nothing like it", "wildcard", all, "Matches <b>none</b> of the 150 messages"},
+		{"number 14", "wildcard", url.Values{"intake3": {id(core)}}, "Matches <b>none</b> of the 2 messages"},
+		{"number 003", "wildcard", url.Values{"intake3": {id(core)}}, "Would have dropped <b>1</b> of the 2 messages"},
+		{"secret", "wildcard", all, "Matches <b>none</b>"},
+		{"secret", "wildcard", url.Values{"intake3": {id(gx)}}, "There are no messages to test against"},
+		{"<script>", "wildcard", all, "web-01 &lt;script&gt;alert(1)&lt;/script&gt;"},
+		{"number", "wildcard", nil, "apply to any intake"},
+		{"*", "wildcard", all, "this matches every message"},
+		{"(x", "regex", all, "not a valid regular expression"},
+		{" ", "wildcard", all, "Enter a filter to test."},
+	} {
+		if body := test(acme, c.pattern, c.kind, c.more); !strings.Contains(body, c.want) || strings.Contains(body, "GLOBEX") {
+			t.Errorf("%q %v: want %q in\n%s", c.pattern, c.more, c.want, body)
+		}
+	}
+	if body := test(globex, "number", "wildcard", url.Values{"intake3": {id(core)}}); !strings.Contains(body, "no messages to test against") {
+		t.Errorf("Globex can test against Acme's messages:\n%s", body)
+	}
+
+	// Without the script, the form comes back as it was, with the result.
+	body := test(acme, "number 003", "wildcard", url.Values{"part": nil, "all3": {"1"}})
+	for _, want := range []string{"Would have dropped <b>1</b>", `value="(bad"`, `value="number 003"`, `action="/settings/filters"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if q(`SELECT count(*) FROM log_filters`) != 0 {
+		t.Error("testing saved the filters")
+	}
+	if resp, _ := h.postForm(page, url.Values{"rows": {"1"}}, acme); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("no row to test: %d", resp.StatusCode)
+	}
+
+	// Out of time: it reports on the newest messages, which were read.
+	old := testTime
+	testTime = 0
+	defer func() { testTime = old }()
+	q(`INSERT INTO syslog_events (received_at, keep_months, account_id, intake_id, system_id, source_ip, raw_header, facility, severity, syslog_version, message)
+		SELECT now() - n * interval '1 second', 3, account_id, 0, id, '10.0.0.7', '', 1, 6, 0, 'bulk' FROM systems, generate_series(1, 1500) n WHERE name = 'web-01'`)
+	if body := test(acme, "bulk", "wildcard", all); !strings.Contains(body, "of the newest 1,000 messages, back to ") {
+		t.Errorf("out of time:\n%s", body)
+	}
+}

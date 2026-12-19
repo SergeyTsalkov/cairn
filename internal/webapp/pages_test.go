@@ -69,7 +69,7 @@ func TestNewPagesRequireLogin(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"/groups", "/groups/1", "/groups/1/delete", "/systems/1", "/searches", "/searches/1",
-		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/watch", "/watch/searches", "/watch/seen", "/watch/dismiss", "/watch/dismiss-all", "/settings/intakes/1", "/settings/filters"} {
+		"/searches/1/delete", "/settings/profile", "/settings/viewer", "/settings/watch", "/watch/searches", "/watch/seen", "/watch/dismiss", "/watch/dismiss-all", "/settings/intakes/1", "/settings/filters", "/settings/filters/test"} {
 		// Not a redirect for a POST: the form's data would be lost anyway.
 		if resp, _ := h.postForm(p, url.Values{"name": {"x"}}, ""); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("POST %s logged out: %d", p, resp.StatusCode)

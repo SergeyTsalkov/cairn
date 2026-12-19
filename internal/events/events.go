@@ -457,3 +457,49 @@ func (s *Store) NewestID(ctx context.Context, accountID, afterID int64, since ti
 	}
 	return *id, nil
 }
+
+// scanBatch is how many events Scan reads per query. Tests lower it.
+var scanBatch = 10000
+
+// Scan calls fn with an account's events received from from until to, newest
+// first, until fn returns false. intakeIDs limits it to those intakes; nil
+// means any. Only the events' ID, ReceivedAt, System, AppName and Message are
+// set. It reads in batches, so stopping early doesn't read the rest.
+func (s *Store) Scan(ctx context.Context, accountID int64, intakeIDs []int64, from, to time.Time, fn func(Event) bool) error {
+	at := Cursor{At: to} // ids start at 1, so this excludes to itself
+	for {
+		args := []any{accountID, from, at.At, at.ID, scanBatch}
+		where := ""
+		if intakeIDs != nil {
+			where = " AND e.intake_id = ANY($6)"
+			args = append(args, intakeIDs)
+		}
+		rows, err := s.db.Query(ctx, `
+			SELECT e.id, e.received_at, s.name, coalesce(e.app_name, ''), e.message
+			  FROM syslog_events e JOIN systems s ON s.id = e.system_id
+			 WHERE e.account_id = $1 AND e.received_at >= $2 AND e.received_at <= $3
+			   AND (e.received_at, e.id) < ($3, $4)`+where+`
+			 ORDER BY e.received_at DESC, e.id DESC LIMIT $5`, args...)
+		if err != nil {
+			return err
+		}
+		n, more := 0, true
+		for more && rows.Next() {
+			var e Event
+			if err := rows.Scan(&e.ID, &e.ReceivedAt, &e.System, &e.AppName, &e.Message); err != nil {
+				rows.Close()
+				return err
+			}
+			n++
+			at = e.Cursor()
+			more = fn(e)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if !more || n < scanBatch {
+			return nil
+		}
+	}
+}

@@ -204,6 +204,7 @@ func New(db *pgxpool.Pool, opts Options) (*fiber.App, error) {
 	app.Post("/settings/intakes/:id", in, s.saveIntake)
 	app.Get("/settings/filters", in, s.filtersForm)
 	app.Post("/settings/filters", in, s.saveFilters)
+	app.Post("/settings/filters/test", in, s.testFilter)
 
 	return app, nil
 }

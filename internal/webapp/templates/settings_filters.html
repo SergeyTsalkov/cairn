@@ -7,9 +7,12 @@
       <li>Filters match anywhere in the line as the viewer shows it, without the time: <code>host program: message</code>. Case doesn't matter.</li>
       <li>In a <b>wildcard</b> filter, <code>*</code> is anything and <code>?</code> is any one character, so <code>sshd*disconnect</code> finds both words in that order. Write <code>\*</code> or <code>\?</code> for the characters themselves.</li>
       <li>A <b>regex</b> filter is a regular expression: <code>^\S+ CRON</code> drops everything from programs named CRON.</li>
+      <li><b>Test</b> shows what a filter would have dropped in the last 24 hours, without saving it.</li>
     </ul>
     {{with .Problem}}<div class="alert alert-danger">{{.}}</div>{{end}}
-    <form method="post" id="filters-form">
+    <form method="post" action="/settings/filters" id="filters-form">
+      {{/* Enter in a text box presses the form's first button: make it Save, not Test. */}}
+      <button class="visually-hidden" tabindex="-1" aria-hidden="true">Save Log Filters</button>
       <input type="hidden" name="rows" value="{{len .Rows}}">
       <table class="table filter-table">
         <thead><tr><th>Filter</th><th>Applies to</th><th class="text-center">Active?</th><th class="filter-x"></th></tr></thead>
@@ -32,9 +35,10 @@
     <input class="form-control font-monospace" name="pattern{{.I}}" value="{{.Pattern}}" aria-label="Filter" autocomplete="off" spellcheck="false">
     {{/* Descriptions aren't shown, but saving keeps any there are. */}}
     <input type="hidden" name="description{{.I}}" value="{{.Description}}">
-    <div class="mt-1">
+    <div class="filter-kind">
       <label class="me-3"><input type="radio" class="form-check-input" name="kind{{.I}}" value="wildcard"{{if not .Regex}} checked{{end}}> Wildcard</label>
       <label><input type="radio" class="form-check-input" name="kind{{.I}}" value="regex"{{if .Regex}} checked{{end}}> Regex</label>
+      <button class="btn btn-sm btn-outline-secondary filter-test" formaction="/settings/filters/test#tested" name="test" value="{{.I}}">Test</button>
     </div>
   </td>
   <td>
@@ -50,4 +54,12 @@
   </td>
   <td class="text-center filter-active"><label><input type="checkbox" class="form-check-input" name="active{{.I}}" value="1"{{if .Active}} checked{{end}} aria-label="Active"> <span>Active</span></label></td>
   <td class="filter-x"><button type="button" class="filter-remove" title="Remove this filter" aria-label="Remove this filter" hidden><i class="bi bi-x-circle-fill"></i></button></td>
-</tr>{{end}}
+</tr>{{if .Test}}<tr class="filter-result" id="tested"><td colspan="4">{{template "filtertest" .}}</td></tr>{{end}}{{end}}
+
+{{define "filtertest"}}{{with .Test}}{{if .Error}}<div class="text-danger">{{.Error}}</div>{{else}}
+<div>{{if .Matched}}Would have dropped <b>{{commas .Matched}}</b> of{{else if .Checked}}Matches <b>none</b> of{{else}}There are no messages to test against:{{end}}
+  {{if .Since}}the newest {{commas .Checked}} messages, back to {{.Since}}. There were too many to check the whole day.{{else if .Checked}}the {{commas .Checked}} message{{if ne .Checked 1}}s{{end}} stored in the last 24 hours.{{else}}nothing was stored in the last 24 hours.{{end}}
+  <small class="text-body-secondary">Messages a filter has already dropped aren't stored, so they can't be counted.</small></div>
+{{if .Lines}}<div class="filter-lines">{{range .Lines}}<div><span>{{.Time}}</span> {{.Text}}</div>{{end}}</div>
+{{if gt .Matched (len .Lines)}}<small class="text-body-secondary">The newest {{len .Lines}} are shown.</small>{{end}}{{end}}
+{{end}}{{end}}{{end}}

@@ -1,21 +1,32 @@
 package webapp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
+	"cairn/internal/events"
 	"cairn/internal/intakes"
 )
 
 const (
 	blankFilters = 3    // blank rows for new filters, without the page's script
 	maxFilters   = 2000 // rows accepted in one save
+
+	testPeriod  = 24 * time.Hour // how far back Test looks
+	testSamples = 20             // matching lines it shows
+	testLineLen = 500            // characters shown of each
 )
+
+// testTime is how long a Test may read for. A busy account's day can be
+// millions of messages; it then reports on the newest.
+var testTime = 5 * time.Second
 
 // filterRow is a filter in the Log Filters form.
 type filterRow struct {
@@ -24,7 +35,19 @@ type filterRow struct {
 	Choices []filterIntake
 	Blank   bool // a spare row, which the page's script replaces with a button
 	Problem bool
+	Test    *filterTest // the result, if this filter was just tested
 }
+
+// filterTest is what a filter would have dropped, of the messages stored in
+// the last day.
+type filterTest struct {
+	Error            string // if set, nothing was tested
+	Matched, Checked int64
+	Since            string // if it ran out of time: the oldest message checked
+	Lines            []testLine
+}
+
+type testLine struct{ Time, Text string }
 
 type filterIntake struct {
 	ID   int64
@@ -55,10 +78,12 @@ func (s *Server) filtersForm(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return s.renderFilters(c, fiber.StatusOK, filters, nil)
+	return s.renderFilters(c, fiber.StatusOK, filters, nil, 0, nil)
 }
 
-func (s *Server) renderFilters(c fiber.Ctx, status int, filters []intakes.Filter, problem *intakes.FilterError) error {
+// renderFilters shows the form. test, if not nil, is the result of testing
+// the filter at index tested.
+func (s *Server) renderFilters(c fiber.Ctx, status int, filters []intakes.Filter, problem *intakes.FilterError, tested int, test *filterTest) error {
 	list, err := s.intakes.ForAccount(c.Context(), loginOf(c).AccountID)
 	if err != nil {
 		return err
@@ -75,6 +100,9 @@ func (s *Server) renderFilters(c fiber.Ctx, status int, filters []intakes.Filter
 	for i, f := range filters {
 		r := row(strconv.Itoa(i), f)
 		r.Problem = problem != nil && problem.Index == i
+		if i == tested {
+			r.Test = test
+		}
 		rows = append(rows, r)
 	}
 	for range blankFilters {
@@ -91,14 +119,15 @@ func (s *Server) renderFilters(c fiber.Ctx, status int, filters []intakes.Filter
 	return s.render(c, status, "settings_filters", d)
 }
 
-func (s *Server) saveFilters(c fiber.Ctx) error {
+// readFilters reads the submitted form, skipping rows with a blank pattern.
+// rows has each filter's row number. ok is false if the form isn't valid.
+func readFilters(c fiber.Ctx) (filters []intakes.Filter, rows []int, ok bool) {
 	// Rows are numbered, so each one's checkboxes (sent only when ticked) are
 	// known. Removed rows leave gaps.
 	n, err := strconv.Atoi(c.FormValue("rows"))
 	if err != nil || n < 0 || n > maxFilters {
-		return c.Status(fiber.StatusBadRequest).SendString("bad number of filters")
+		return nil, nil, false
 	}
-	var filters []intakes.Filter
 	for i := range n {
 		k := strconv.Itoa(i)
 		pattern := c.FormValue("pattern" + k)
@@ -113,14 +142,101 @@ func (s *Server) saveFilters(c fiber.Ctx) error {
 			AllIntakes:  c.FormValue("all"+k) != "",
 			Intakes:     formIDs(c, "intake"+k),
 		})
+		rows = append(rows, i)
 	}
-	err = s.intakes.SetFilters(c.Context(), loginOf(c).AccountID, filters)
+	return filters, rows, true
+}
+
+func (s *Server) saveFilters(c fiber.Ctx) error {
+	filters, _, ok := readFilters(c)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).SendString("bad number of filters")
+	}
+	err := s.intakes.SetFilters(c.Context(), loginOf(c).AccountID, filters)
 	var fe *intakes.FilterError
 	if errors.As(err, &fe) {
-		return s.renderFilters(c, fiber.StatusUnprocessableEntity, filters, fe)
+		return s.renderFilters(c, fiber.StatusUnprocessableEntity, filters, fe, 0, nil)
 	}
 	if err != nil {
 		return err
 	}
 	return saved(c, "/settings/filters", "Log filters saved. They apply to messages arriving from now on.")
+}
+
+// testFilter shows what one filter in the form, saved or not, would have
+// dropped. Nothing is saved. The page's script asks for just the result
+// (part); otherwise it's shown in the form, as it was submitted.
+func (s *Server) testFilter(c fiber.Ctx) error {
+	filters, rows, ok := readFilters(c)
+	row, err := strconv.Atoi(c.FormValue("test"))
+	if !ok || err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("bad filter to test")
+	}
+	i := slices.Index(rows, row)
+	var test *filterTest
+	if i < 0 {
+		test = &filterTest{Error: "Enter a filter to test."}
+	} else if test, err = s.runFilterTest(c, filters[i]); err != nil {
+		return err
+	}
+	if c.FormValue("part") != "" {
+		return s.renderPart(c, fiber.StatusOK, "settings_filters", "filtertest", fiber.Map{"Test": test})
+	}
+	return s.renderFilters(c, fiber.StatusOK, filters, nil, i, test)
+}
+
+func (s *Server) runFilterTest(c fiber.Ctx, f intakes.Filter) (*filterTest, error) {
+	if msg := f.Check(); msg != "" {
+		return &filterTest{Error: "Can't use this filter: " + msg + "."}, nil
+	}
+	if !f.AllIntakes && len(f.Intakes) == 0 {
+		return &filterTest{Error: "This filter doesn't apply to any intake, so it drops nothing."}, nil
+	}
+	f.Active = true // an inactive filter can be tested before it's turned on
+	m, err := intakes.Compile([]intakes.Filter{f})
+	if err != nil {
+		return nil, err
+	}
+	only := f.Intakes
+	if f.AllIntakes {
+		only = nil
+	}
+	loc := s.location(c)
+	t := &filterTest{}
+	now := time.Now()
+	deadline := now.Add(testTime)
+	var oldest time.Time
+	stopped := false
+	// The context stops a slow query; the check in the loop stops between
+	// messages, which is the usual way and keeps the connection.
+	ctx, cancel := context.WithTimeout(c.Context(), testTime+time.Second)
+	defer cancel()
+	err = events.NewStore(s.db).Scan(ctx, loginOf(c).AccountID, only, now.Add(-testPeriod), now, func(e events.Event) bool {
+		t.Checked++
+		oldest = e.ReceivedAt
+		if line := intakes.Line(e.System, e.AppName, e.Message); m.Match(line) {
+			t.Matched++
+			if len(t.Lines) < testSamples {
+				if r := []rune(line); len(r) > testLineLen {
+					line = string(r[:testLineLen]) + "…"
+				}
+				t.Lines = append(t.Lines, testLine{e.ReceivedAt.In(loc).Format("Jan 02 15:04:05"), line})
+			}
+		}
+		stopped = t.Checked%1000 == 0 && time.Now().After(deadline)
+		return !stopped
+	})
+	if err != nil {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, err
+		}
+		if t.Checked == 0 {
+			return &filterTest{Error: "Reading the last day's messages took too long. Try again in a moment."}, nil
+		}
+		stopped = true
+	}
+	if stopped {
+		t.Since = oldest.In(loc).Format("Jan 2, 15:04")
+	}
+	return t, nil
 }

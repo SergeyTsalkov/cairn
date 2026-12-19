@@ -53,7 +53,7 @@ func TestFilterCheck(t *testing.T) {
 		{Pattern: ".*", Regex: true}, {Pattern: "sshd|", Regex: true}, {Pattern: `\S`, Regex: true}, {Pattern: "x*", Regex: true},
 		{Pattern: "(unclosed", Regex: true}, {Pattern: `\Qunclosed`, Regex: true},
 	} {
-		if f.check() == "" {
+		if f.Check() == "" {
 			t.Errorf("%q (regex %v) accepted", f.Pattern, f.Regex)
 		}
 	}
@@ -61,7 +61,7 @@ func TestFilterCheck(t *testing.T) {
 		{Pattern: "cron"}, {Pattern: "a*b?c"}, {Pattern: `\*`}, {Pattern: "(unclosed"},
 		{Pattern: "sshd|cron", Regex: true}, {Pattern: "^.{0,10}$", Regex: true}, {Pattern: "^.{500,}$", Regex: true},
 	} {
-		if msg := f.check(); msg != "" {
+		if msg := f.Check(); msg != "" {
 			t.Errorf("%q (regex %v) refused: %s", f.Pattern, f.Regex, msg)
 		}
 	}

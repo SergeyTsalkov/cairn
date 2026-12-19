@@ -315,3 +315,36 @@ func TestSearch(t *testing.T) {
 		t.Error("severity:loud: no error")
 	}
 }
+
+func TestScan(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	st := NewStore(f.pool)
+	defer func(n int) { scanBatch = n }(scanBatch)
+	from, to := f.base, f.base.Add(24*time.Minute) // the last event is at to, so left out
+	for _, scanBatch = range []int{1, 5, 8, 100} {
+		for account, want := range map[int64]int{f.acme: 24, f.globex: 3} {
+			seen := map[int64]bool{}
+			last := to
+			if err := st.Scan(ctx, account, nil, from, to, func(e Event) bool {
+				if seen[e.ID] || e.ReceivedAt.After(last) || e.System == "" || (e.Message == "gx") != (account == f.globex) {
+					t.Errorf("batch %d: unexpected event %+v", scanBatch, e)
+				}
+				seen[e.ID], last = true, e.ReceivedAt
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(seen) != want {
+				t.Errorf("batch %d: %d events, want %d", scanBatch, len(seen), want)
+			}
+		}
+		n := 0
+		if err := st.Scan(ctx, f.acme, nil, from, to, func(Event) bool { n++; return n < 7 }); err != nil || n != 7 {
+			t.Errorf("batch %d: didn't stop when told: %d %v", scanBatch, n, err)
+		}
+		if err := st.Scan(ctx, f.acme, []int64{99}, from, to, func(Event) bool { t.Error("event from another intake"); return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
